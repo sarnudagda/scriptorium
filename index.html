@@ -1,0 +1,1419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Scriptorium — Collaborative World Builder</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,700;1,400&family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&display=swap" rel="stylesheet">
+  <style>
+    /* ===== DESIGN TOKENS ===== */
+    :root {
+      /* ── warm vellum palette: ink on candlelit parchment ── */
+      --ink:        #3b2f21;   /* deepest sepia */
+      --vellum:     #2e2417;   /* primary text — dark walnut ink */
+      --parchment:  #efe3c6;   /* aged leaf */
+      --aged:       #cbb892;   /* worn edge */
+      --navy:       #51613f;   /* repurposed: muted herbal accent */
+      --deep-navy:  #f8f0dd;   /* page / surface base (now light) */
+      --amber:      #b06224;   /* sienna ink accent */
+      --amber-lt:   #a4671d;   /* warm gold-sienna, used as accent text */
+      --amber-pale: #f3e7c8;   /* pale amber wash */
+      --sage:       #5c6b44;
+      --crimson:    #9c3b2e;
+      --slate:      #8c7a60;   /* faint sepia — placeholders / tertiary */
+      --mist:       #5f5341;   /* secondary text */
+      --panel-bg:   #fbf5e6;   /* raised paper */
+      --panel-bdr:  #d8c7a0;   /* aged hairline */
+      --scrollbar:  #cdbb95;
+      --vellum-hi:  #fdf8ec;   /* brightest leaf */
+      --desk:       #e6d7b4;   /* the writing desk behind the leaves */
+      --gilt:       #9c7f33;
+      --soft-shadow: 0 8px 26px rgba(74,56,28,0.14), 0 1px 2px rgba(74,56,28,0.10);
+      --font-display: 'Playfair Display', serif;
+      --font-body:    'EB Garamond', serif;
+      --font-mono:    'EB Garamond', serif;
+      --font-label:   'Cormorant Garamond', serif;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      height: 100%;
+      overflow: hidden;
+      color: var(--vellum);
+      font-family: var(--font-body);
+      font-size: 16px;
+      background-color: var(--deep-navy);
+      /* warm candlelit vignette + faint parchment mottling */
+      background-image:
+        radial-gradient(1200px 800px at 30% -10%, rgba(255,244,214,0.85), transparent 60%),
+        radial-gradient(1000px 900px at 100% 110%, rgba(214,193,150,0.35), transparent 55%),
+        radial-gradient(700px 500px at 50% 50%, rgba(176,98,36,0.04), transparent 70%);
+      background-attachment: fixed;
+    }
+
+    /* ===== SCROLLBARS ===== */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 3px; }
+
+    /* ===== TOP BAR ===== */
+    #topbar {
+      position: fixed; top: 0; left: 0; right: 0;
+      height: 56px;
+      background: linear-gradient(180deg, var(--vellum-hi), var(--deep-navy));
+      border-bottom: 1px solid var(--aged);
+      box-shadow: 0 2px 10px rgba(74,56,28,0.08);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 22px;
+      z-index: 100;
+      gap: 12px;
+    }
+    .topbar-brand {
+      font-family: var(--font-display);
+      font-size: 1.42rem;
+      color: var(--amber);
+      letter-spacing: 0.05em;
+      white-space: nowrap;
+      display: flex; align-items: center; gap: 11px;
+    }
+    .topbar-brand svg { width: 24px; height: 24px; flex-shrink: 0; }
+    .topbar-controls {
+      display: flex; align-items: center; gap: 8px;
+      flex-wrap: wrap;
+    }
+    .story-title-input {
+      background: transparent;
+      border: none;
+      border-bottom: 1px solid var(--panel-bdr);
+      color: var(--vellum);
+      font-family: var(--font-display);
+      font-size: 1rem;
+      font-style: italic;
+      width: 220px;
+      padding: 4px 6px;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    .story-title-input:focus { border-color: var(--amber); }
+    .story-title-input::placeholder { color: var(--slate); }
+    .btn {
+      background: var(--vellum-hi);
+      border: 1px solid var(--aged);
+      color: var(--mist);
+      font-family: var(--font-label);
+      font-size: 0.92rem;
+      padding: 6px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      white-space: nowrap;
+      letter-spacing: 0.02em;
+      box-shadow: 0 1px 2px rgba(74,56,28,0.06);
+    }
+    .btn:hover { border-color: var(--amber); color: var(--amber); background: var(--amber-pale); }
+    .btn.primary { background: var(--amber); border-color: var(--amber); color: var(--deep-navy); font-weight: 500; }
+    .btn.primary:hover { background: var(--amber-lt); }
+    .btn.active { border-color: var(--amber); color: var(--amber-lt); }
+    .collab-status {
+      display: flex; align-items: center; gap: 6px;
+      font-family: var(--font-mono); font-size: 0.68rem;
+      color: var(--slate);
+    }
+    .status-dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--slate); flex-shrink: 0;
+      transition: background 0.3s;
+    }
+    .status-dot.connected { background: #4caf50; box-shadow: 0 0 6px rgba(76,175,80,0.5); }
+    .status-dot.scanning { background: var(--amber); animation: pulse 1s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+    /* ===== LAYOUT ===== */
+    #workspace {
+      position: fixed;
+      top: 56px; left: 0; right: 0; bottom: 0;
+      display: grid;
+      gap: 14px;
+      padding: 14px;
+    }
+    #workspace.layout-quad {
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 1fr 1fr;
+    }
+    #workspace.layout-writer-main {
+      grid-template-columns: 2fr 1fr;
+      grid-template-rows: 1fr 1fr;
+    }
+    #workspace.layout-single { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+    #workspace.layout-trio {
+      grid-template-columns: 1fr 1fr 1fr;
+      grid-template-rows: 1fr;
+    }
+
+    /* ===== PANEL ===== */
+    .panel {
+      border: 1px solid var(--aged);
+      background: var(--panel-bg);
+      border-radius: 12px;
+      display: flex; flex-direction: column;
+      overflow: hidden;
+      position: relative;
+      box-shadow: var(--soft-shadow);
+    }
+    .panel-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--aged);
+      background: linear-gradient(180deg, rgba(255,250,238,0.7), rgba(74,56,28,0.04));
+      flex-shrink: 0;
+    }
+    .panel-title {
+      font-family: var(--font-label);
+      font-size: 0.96rem;
+      font-weight: 600;
+      color: var(--amber);
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+    .panel-actions { display: flex; gap: 6px; }
+    .panel-btn {
+      background: none; border: none;
+      color: var(--slate); cursor: pointer;
+      font-size: 0.8rem; padding: 2px 6px;
+      border-radius: 3px; transition: color 0.15s;
+    }
+    .panel-btn:hover { color: var(--amber-lt); }
+    .panel-body { flex: 1; overflow: auto; }
+
+    /* ===== WRITER PANEL ===== */
+    #panel-writer .panel-body {
+      display: flex; flex-direction: column;
+      padding: 0;
+    }
+    .writer-meta {
+      padding: 10px 16px 0;
+      display: flex; gap: 12px; align-items: center;
+      flex-shrink: 0;
+    }
+    .writer-author {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      color: var(--slate);
+    }
+    .writer-author span { color: var(--amber-lt); }
+    #story-editor {
+      flex: 1;
+      background: transparent;
+      border: none;
+      outline: none;
+      padding: 16px 20px 20px;
+      color: var(--vellum);
+      font-family: var(--font-body);
+      font-size: 1.05rem;
+      line-height: 1.85;
+      resize: none;
+      caret-color: var(--amber);
+    }
+    #story-editor::placeholder { color: var(--slate); font-style: italic; }
+
+    .collab-cursors {
+      position: absolute; bottom: 10px; right: 14px;
+      display: flex; gap: 6px; pointer-events: none;
+    }
+    .collab-cursor {
+      font-family: var(--font-mono); font-size: 0.65rem;
+      padding: 2px 8px; border-radius: 10px;
+      color: var(--deep-navy); font-weight: 500;
+    }
+
+    /* ===== LEXICON PANEL ===== */
+    #panel-lexicon .panel-body {
+      padding: 12px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .lex-search {
+      background: rgba(74,56,28,0.06);
+      border: 1px solid var(--panel-bdr);
+      border-radius: 6px;
+      color: var(--vellum);
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      padding: 7px 12px;
+      outline: none;
+      width: 100%;
+      transition: border-color 0.2s;
+    }
+    .lex-search:focus { border-color: var(--amber); }
+    .lex-search::placeholder { color: var(--slate); }
+    .lex-filters {
+      display: flex; gap: 6px; flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+    .lex-filter {
+      background: none; border: 1px solid var(--panel-bdr);
+      color: var(--slate); font-family: var(--font-mono);
+      font-size: 0.65rem; padding: 3px 10px;
+      border-radius: 12px; cursor: pointer;
+      transition: all 0.15s; letter-spacing: 0.05em;
+    }
+    .lex-filter:hover, .lex-filter.active { color: var(--amber-lt); border-color: var(--amber); }
+    .lex-filter[data-type="character"].active { border-color: #3f6597; color: #3f6597; }
+    .lex-filter[data-type="place"].active { border-color: #4a8a57; color: #4a8a57; }
+    .lex-filter[data-type="artifact"].active { border-color: #985a9c; color: #985a9c; }
+    .lex-filter[data-type="event"].active { border-color: var(--crimson); color: #b23a48; }
+    .lex-filter[data-type="concept"].active { border-color: var(--amber); color: var(--amber-lt); }
+    .lex-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+      gap: 8px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    /* ===== LEXICON CARD ===== */
+    .lex-card {
+      background: var(--vellum-hi);
+      border: 1px solid var(--aged);
+      border-radius: 9px;
+      padding: 11px;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      position: relative;
+      perspective: 600px;
+      box-shadow: 0 1px 2px rgba(74,56,28,0.05);
+    }
+    .lex-card:hover { border-color: var(--amber); background: rgba(176,98,36,0.10); transform: translateY(-2px); box-shadow: 0 6px 16px rgba(74,56,28,0.12); }
+    .lex-card-type {
+      font-family: var(--font-mono); font-size: 0.58rem;
+      letter-spacing: 0.1em; text-transform: uppercase;
+      margin-bottom: 4px;
+      opacity: 0.7;
+    }
+    .lex-card-name {
+      font-family: var(--font-display);
+      font-size: 0.85rem;
+      color: var(--vellum);
+      margin-bottom: 4px;
+      line-height: 1.2;
+    }
+    .lex-card-snippet {
+      font-size: 0.72rem;
+      color: var(--slate);
+      line-height: 1.4;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .lex-card-badge {
+      position: absolute; top: 8px; right: 8px;
+      width: 6px; height: 6px; border-radius: 50%;
+    }
+    .type-character { color: #3f6597; }
+    .type-place     { color: #4a8a57; }
+    .type-artifact  { color: #985a9c; }
+    .type-event     { color: #b23a48; }
+    .type-concept   { color: var(--amber-lt); }
+    .badge-character { background: #3f6597; }
+    .badge-place     { background: #4a8a57; }
+    .badge-artifact  { background: #985a9c; }
+    .badge-event     { background: #b23a48; }
+    .badge-concept   { background: var(--amber-lt); }
+
+    /* ===== DETAIL DRAWER ===== */
+    #detail-drawer {
+      position: fixed;
+      right: 0; top: 56px; bottom: 0;
+      width: 340px;
+      background: var(--vellum-hi);
+      border-left: 1px solid var(--aged);
+      box-shadow: -10px 0 30px rgba(74,56,28,0.14);
+      z-index: 200;
+      transform: translateX(100%);
+      transition: transform 0.25s cubic-bezier(0.4,0,0.2,1);
+      display: flex; flex-direction: column;
+      overflow: hidden;
+    }
+    #detail-drawer.open { transform: translateX(0); }
+    .drawer-header {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--panel-bdr);
+      display: flex; align-items: flex-start; gap: 10px;
+    }
+    .drawer-type-icon {
+      width: 36px; height: 36px; border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1.1rem; flex-shrink: 0;
+      background: rgba(74,56,28,0.07);
+    }
+    .drawer-name {
+      font-family: var(--font-display);
+      font-size: 1.2rem;
+      line-height: 1.2;
+      color: var(--vellum);
+      flex: 1;
+    }
+    .drawer-type-label {
+      font-family: var(--font-mono);
+      font-size: 0.65rem; letter-spacing: 0.1em;
+      text-transform: uppercase; opacity: 0.6;
+      margin-top: 2px;
+    }
+    .drawer-close {
+      background: none; border: none; color: var(--slate);
+      cursor: pointer; font-size: 1.1rem; padding: 4px;
+      transition: color 0.15s; align-self: flex-start;
+    }
+    .drawer-close:hover { color: var(--vellum); }
+    .drawer-body { flex: 1; overflow-y: auto; padding: 16px; }
+    .drawer-section { margin-bottom: 18px; }
+    .drawer-section-title {
+      font-family: var(--font-mono); font-size: 0.63rem;
+      letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--amber); margin-bottom: 8px;
+      padding-bottom: 4px; border-bottom: 1px solid rgba(200,118,42,0.2);
+    }
+    .drawer-desc {
+      font-family: var(--font-body); font-size: 0.9rem;
+      color: var(--mist); line-height: 1.65;
+    }
+    .relation-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: rgba(74,56,28,0.06);
+      border: 1px solid var(--panel-bdr);
+      border-radius: 14px; padding: 4px 10px;
+      font-size: 0.75rem; cursor: pointer;
+      margin: 3px; transition: border-color 0.15s;
+    }
+    .relation-pill:hover { border-color: var(--amber); }
+    .relation-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+    .appearance-tag {
+      display: inline-block;
+      background: rgba(200,118,42,0.1);
+      border: 1px solid rgba(200,118,42,0.2);
+      border-radius: 4px; padding: 2px 8px;
+      font-family: var(--font-mono); font-size: 0.68rem;
+      color: var(--amber-lt); margin: 2px;
+    }
+    .edit-field {
+      background: rgba(74,56,28,0.06);
+      border: 1px solid var(--panel-bdr);
+      border-radius: 6px; padding: 8px 10px;
+      color: var(--vellum); font-family: var(--font-body);
+      font-size: 0.88rem; line-height: 1.5;
+      width: 100%; outline: none; resize: vertical;
+      transition: border-color 0.2s; min-height: 80px;
+    }
+    .edit-field:focus { border-color: var(--amber); }
+
+    /* ===== NETWORK GRAPH PANEL ===== */
+    #panel-graph .panel-body { padding: 0; overflow: hidden; }
+    #graph-svg { width: 100%; height: 100%; }
+    .node circle { stroke-width: 2; cursor: pointer; transition: r 0.2s; }
+    .node text {
+      fill: var(--vellum); font-family: var(--font-mono);
+      font-size: 9px; pointer-events: none;
+      text-shadow: 0 1px 3px rgba(250,244,228,0.9);
+    }
+    .link { stroke: var(--panel-bdr); stroke-opacity: 0.6; fill: none; }
+    .link-label {
+      fill: var(--slate); font-size: 8px;
+      font-family: var(--font-mono); pointer-events: none;
+    }
+
+    /* ===== STORY FLOW PANEL ===== */
+    #panel-flow .panel-body { padding: 12px; overflow: auto; }
+    .flow-container {
+      display: flex; flex-direction: column; gap: 0;
+      min-height: 100%;
+    }
+    .flow-segment {
+      display: flex; gap: 12px; padding: 8px 0;
+      position: relative;
+    }
+    .flow-spine {
+      display: flex; flex-direction: column; align-items: center;
+      flex-shrink: 0; width: 28px;
+    }
+    .flow-node {
+      width: 12px; height: 12px; border-radius: 50%;
+      border: 2px solid var(--amber); background: var(--panel-bg);
+      flex-shrink: 0; z-index: 1;
+      transition: background 0.2s;
+    }
+    .flow-node.active { background: var(--amber); box-shadow: 0 0 10px rgba(200,118,42,0.4); }
+    .flow-line {
+      flex: 1; width: 1px; background: var(--panel-bdr);
+      margin: 2px 0;
+    }
+    .flow-content { flex: 1; padding-bottom: 12px; }
+    .flow-author {
+      font-family: var(--font-mono); font-size: 0.65rem;
+      color: var(--amber); margin-bottom: 4px;
+      display: flex; align-items: center; gap: 6px;
+    }
+    .flow-author-color {
+      width: 8px; height: 8px; border-radius: 2px;
+    }
+    .flow-timestamp { color: var(--slate); font-size: 0.62rem; }
+    .flow-text {
+      font-family: var(--font-body); font-size: 0.88rem;
+      color: var(--mist); line-height: 1.6;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .flow-tags {
+      display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px;
+    }
+    .flow-tag {
+      font-family: var(--font-mono); font-size: 0.6rem;
+      padding: 1px 6px; border-radius: 8px;
+      border: 1px solid; opacity: 0.8;
+    }
+    .flow-add {
+      margin-top: 8px;
+      border: 1px dashed var(--panel-bdr);
+      border-radius: 6px; padding: 10px;
+      text-align: center; cursor: pointer;
+      color: var(--slate); font-family: var(--font-mono);
+      font-size: 0.72rem; letter-spacing: 0.05em;
+      transition: all 0.15s;
+    }
+    .flow-add:hover { border-color: var(--amber); color: var(--amber-lt); }
+
+    /* ===== COLLAB PANEL ===== */
+    #invite-modal {
+      position: fixed; inset: 0;
+      background: rgba(59,47,33,0.42);
+      z-index: 500; display: flex;
+      align-items: center; justify-content: center;
+      opacity: 0; pointer-events: none;
+      transition: opacity 0.2s;
+    }
+    #invite-modal.open { opacity: 1; pointer-events: all; }
+    .modal-box {
+      background: var(--vellum-hi);
+      border: 1px solid var(--aged);
+      border-radius: 16px; padding: 26px;
+      width: min(460px, 92vw);
+      box-shadow: 0 24px 60px rgba(54,40,20,0.32);
+    }
+    .modal-title {
+      font-family: var(--font-display);
+      font-size: 1.2rem; color: var(--amber-lt);
+      margin-bottom: 6px;
+    }
+    .modal-subtitle {
+      font-family: var(--font-body); font-size: 0.85rem;
+      color: var(--slate); margin-bottom: 18px; line-height: 1.5;
+    }
+    .modal-field-label {
+      font-family: var(--font-mono); font-size: 0.68rem;
+      letter-spacing: 0.1em; text-transform: uppercase;
+      color: var(--mist); margin-bottom: 6px; display: block;
+    }
+    .modal-input {
+      background: rgba(74,56,28,0.06);
+      border: 1px solid var(--panel-bdr);
+      border-radius: 6px; padding: 9px 12px;
+      color: var(--vellum); font-family: var(--font-mono);
+      font-size: 0.82rem; width: 100%; outline: none;
+      transition: border-color 0.2s;
+    }
+    .modal-input:focus { border-color: var(--amber); }
+    .modal-input.readonly { color: var(--amber-lt); cursor: text; }
+    .modal-actions { display: flex; gap: 10px; margin-top: 18px; justify-content: flex-end; }
+    .writers-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+    .writer-entry {
+      display: flex; align-items: center; gap: 10px;
+      padding: 8px 12px; background: rgba(74,56,28,0.05);
+      border: 1px solid var(--panel-bdr); border-radius: 6px;
+    }
+    .writer-avatar {
+      width: 28px; height: 28px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 0.75rem; font-weight: 600; flex-shrink: 0;
+      color: var(--deep-navy);
+    }
+    .writer-info { flex: 1; }
+    .writer-name { font-family: var(--font-mono); font-size: 0.78rem; color: var(--vellum); }
+    .writer-role { font-size: 0.68rem; color: var(--slate); }
+    .writer-status { font-family: var(--font-mono); font-size: 0.65rem; color: var(--slate); }
+
+    /* ===== EMPTY STATES ===== */
+    .empty-state {
+      display: flex; flex-direction: column; align-items: center;
+      justify-content: center; height: 100%; gap: 10px;
+      color: var(--slate); padding: 24px; text-align: center;
+    }
+    .empty-icon { font-size: 2rem; opacity: 0.4; }
+    .empty-title { font-family: var(--font-display); font-size: 1rem; color: var(--mist); }
+    .empty-text { font-size: 0.82rem; line-height: 1.6; max-width: 200px; }
+
+    /* ===== LAYOUT PICKER ===== */
+    .layout-picker { display: flex; gap: 4px; align-items: center; }
+    .layout-opt {
+      width: 30px; height: 22px; border: 1px solid var(--panel-bdr);
+      border-radius: 3px; cursor: pointer; background: transparent;
+      display: flex; align-items: center; justify-content: center;
+      gap: 1px; padding: 2px; transition: border-color 0.15s;
+    }
+    .layout-opt:hover, .layout-opt.active { border-color: var(--amber); }
+    .layout-opt svg { width: 100%; height: 100%; }
+
+    /* ===== SCAN STATUS ===== */
+    .scan-overlay {
+      position: absolute; inset: 0;
+      background: rgba(247,239,221,0.74);
+      display: flex; align-items: center; justify-content: center;
+      flex-direction: column; gap: 8px;
+      pointer-events: none; opacity: 0;
+      transition: opacity 0.2s; z-index: 10;
+    }
+    .scan-overlay.visible { opacity: 1; }
+    .scan-bar {
+      width: 60%; height: 3px; background: var(--panel-bdr);
+      border-radius: 2px; overflow: hidden;
+    }
+    .scan-progress {
+      height: 100%; background: var(--amber);
+      width: 0%; transition: width 0.5s ease; border-radius: 2px;
+    }
+    .scan-label {
+      font-family: var(--font-mono); font-size: 0.7rem;
+      color: var(--amber); letter-spacing: 0.08em;
+    }
+
+    /* ===== NOTIFICATION ===== */
+    #toast {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: var(--panel-bg); border: 1px solid var(--panel-bdr);
+      border-radius: 6px; padding: 10px 18px;
+      font-family: var(--font-mono); font-size: 0.75rem; color: var(--mist);
+      z-index: 1000; opacity: 0; transition: opacity 0.2s;
+      pointer-events: none; white-space: nowrap;
+    }
+    #toast.show { opacity: 1; }
+    #toast.success { border-color: #4caf50; color: #a5d6a7; }
+    #toast.warn { border-color: var(--amber); color: var(--amber-lt); }
+
+    /* responsive */
+    @media (max-width: 768px) {
+      #workspace.layout-quad { grid-template-columns: 1fr; grid-template-rows: auto auto auto auto; }
+      #workspace.layout-writer-main { grid-template-columns: 1fr; }
+      #workspace.layout-trio { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ===== TOP BAR ===== -->
+<header id="topbar">
+  <div class="topbar-brand">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+      <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+      <path d="M2 17l10 5 10-5"/>
+      <path d="M2 12l10 5 10-5"/>
+    </svg>
+    Scriptorium
+  </div>
+  <input class="story-title-input" id="story-title" placeholder="Untitled Story…" value="The Amber Chronicle" />
+  <div class="topbar-controls">
+    <!-- Layout picker -->
+    <div class="layout-picker">
+      <button class="layout-opt active" title="Four panels" onclick="setLayout('quad')" id="lo-quad">
+        <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="0.5" y="0.5" width="4" height="4"/><rect x="5.5" y="0.5" width="4" height="4"/>
+          <rect x="0.5" y="5.5" width="4" height="4"/><rect x="5.5" y="5.5" width="4" height="4"/>
+        </svg>
+      </button>
+      <button class="layout-opt" title="Writer focus" onclick="setLayout('writer-main')" id="lo-writer-main">
+        <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="0.5" y="0.5" width="6" height="9"/><rect x="7.5" y="0.5" width="2" height="4"/>
+          <rect x="7.5" y="5.5" width="2" height="4"/>
+        </svg>
+      </button>
+      <button class="layout-opt" title="Three panels" onclick="setLayout('trio')" id="lo-trio">
+        <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="0.5" y="0.5" width="2.7" height="9"/><rect x="3.7" y="0.5" width="2.7" height="9"/>
+          <rect x="6.7" y="0.5" width="2.7" height="9"/>
+        </svg>
+      </button>
+    </div>
+    <div style="width:1px;height:20px;background:var(--panel-bdr)"></div>
+    <div class="collab-status">
+      <div class="status-dot" id="conn-dot"></div>
+      <span id="conn-label">Offline</span>
+    </div>
+    <button class="btn" onclick="openInviteModal()">⊕ Invite Writers</button>
+    <button class="btn primary" onclick="triggerScan()">⟳ Scan Story</button>
+    <button class="btn" onclick="exportLexicon()">↓ Export</button>
+  </div>
+</header>
+
+<!-- ===== WORKSPACE ===== -->
+<main id="workspace" class="layout-quad">
+
+  <!-- WRITER -->
+  <div class="panel" id="panel-writer">
+    <div class="panel-header">
+      <span class="panel-title">✦ Story Editor</span>
+      <div class="panel-actions">
+        <div class="writer-meta">
+          <span class="writer-author">Author: <span id="author-name-display">You</span></span>
+        </div>
+        <button class="panel-btn" onclick="formatText('bold')" title="Bold">𝐁</button>
+        <button class="panel-btn" onclick="formatText('italic')" title="Italic">𝘐</button>
+        <button class="panel-btn" onclick="insertSectionBreak()" title="Section break">—</button>
+      </div>
+    </div>
+    <div class="panel-body">
+      <textarea id="story-editor" placeholder="Begin your story here…&#10;&#10;Scriptorium will scan your writing to build a living lexicon of characters, places, artifacts, and events. Invite co-authors to weave their own threads into the tapestry."></textarea>
+      <div class="collab-cursors" id="collab-cursors"></div>
+    </div>
+    <div class="scan-overlay" id="scan-overlay">
+      <span class="scan-label">Scanning narrative…</span>
+      <div class="scan-bar"><div class="scan-progress" id="scan-progress"></div></div>
+    </div>
+  </div>
+
+  <!-- LEXICON -->
+  <div class="panel" id="panel-lexicon">
+    <div class="panel-header">
+      <span class="panel-title">◈ Lexicon</span>
+      <div class="panel-actions">
+        <span id="lex-count" style="font-family:var(--font-mono);font-size:0.65rem;color:var(--slate)">0 entries</span>
+        <button class="panel-btn" onclick="addEntryManual()" title="Add entry">+</button>
+      </div>
+    </div>
+    <div class="panel-body">
+      <div style="padding:10px 10px 0;display:flex;flex-direction:column;gap:8px;height:100%;">
+        <input class="lex-search" id="lex-search" placeholder="Search lexicon…" oninput="filterLexicon(this.value)" />
+        <div class="lex-filters">
+          <button class="lex-filter active" data-type="all" onclick="setTypeFilter('all',this)">All</button>
+          <button class="lex-filter" data-type="character" onclick="setTypeFilter('character',this)">Characters</button>
+          <button class="lex-filter" data-type="place" onclick="setTypeFilter('place',this)">Places</button>
+          <button class="lex-filter" data-type="artifact" onclick="setTypeFilter('artifact',this)">Artifacts</button>
+          <button class="lex-filter" data-type="event" onclick="setTypeFilter('event',this)">Events</button>
+          <button class="lex-filter" data-type="concept" onclick="setTypeFilter('concept',this)">Concepts</button>
+        </div>
+        <div class="lex-grid" id="lex-grid">
+          <div class="empty-state" style="grid-column:1/-1">
+            <div class="empty-icon">◈</div>
+            <div class="empty-title">Lexicon is empty</div>
+            <div class="empty-text">Write your story and click <em>Scan Story</em> to extract characters, places, and more.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- NETWORK GRAPH -->
+  <div class="panel" id="panel-graph">
+    <div class="panel-header">
+      <span class="panel-title">⬡ Relationship Graph</span>
+      <div class="panel-actions">
+        <button class="panel-btn" id="graph-toggle-labels" onclick="toggleGraphLabels()" title="Toggle labels">Aa</button>
+        <button class="panel-btn" onclick="resetGraph()" title="Reset view">⊙</button>
+      </div>
+    </div>
+    <div class="panel-body">
+      <svg id="graph-svg"></svg>
+    </div>
+  </div>
+
+  <!-- STORY FLOW -->
+  <div class="panel" id="panel-flow">
+    <div class="panel-header">
+      <span class="panel-title">⟿ Story Flow</span>
+      <div class="panel-actions">
+        <button class="panel-btn" onclick="addFlowSegment()" title="Add chapter">+</button>
+      </div>
+    </div>
+    <div class="panel-body">
+      <div class="flow-container" id="flow-container"></div>
+    </div>
+  </div>
+
+</main>
+
+<!-- ===== DETAIL DRAWER ===== -->
+<div id="detail-drawer">
+  <div class="drawer-header">
+    <div class="drawer-type-icon" id="drawer-icon">?</div>
+    <div style="flex:1">
+      <div class="drawer-name" id="drawer-name">—</div>
+      <div class="drawer-type-label" id="drawer-type">—</div>
+    </div>
+    <button class="drawer-close" onclick="closeDrawer()">✕</button>
+  </div>
+  <div class="drawer-body" id="drawer-body"></div>
+</div>
+
+<!-- ===== INVITE MODAL ===== -->
+<div id="invite-modal">
+  <div class="modal-box">
+    <div class="modal-title">Invite Co-Authors</div>
+    <div class="modal-subtitle">Share the session link or paste it directly into your collaborators' browsers. All writers connect to your local Scriptorium server.</div>
+    <label class="modal-field-label">Session Link</label>
+    <input class="modal-input readonly" id="session-link" readonly />
+    <label class="modal-field-label" style="margin-top:14px">Your Display Name</label>
+    <input class="modal-input" id="your-name-input" placeholder="e.g. Aeriander the Chronicler" value="The Chronicler" oninput="updateAuthorName(this.value)" />
+    <div class="writers-list" id="writers-list"></div>
+    <div class="modal-actions">
+      <button class="btn" onclick="copySessionLink()">Copy Link</button>
+      <button class="btn primary" onclick="closeInviteModal()">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== TOAST ===== -->
+<div id="toast"></div>
+
+<script>
+// ================================================================
+// STATE
+// ================================================================
+const STATE = {
+  lexicon: [],          // {id, name, type, description, traits, relations, appearances, mentions}
+  segments: [],         // story flow segments
+  authors: [],          // connected writers
+  typeFilter: 'all',
+  searchQuery: '',
+  graphLabels: true,
+  currentLexEntry: null,
+  ws: null,
+  sessionId: null,
+  authorName: 'The Chronicler',
+  authorColor: '#c8762a',
+  ollamaUrl: 'http://localhost:11434',
+  scanning: false,
+};
+
+// ================================================================
+// INIT
+// ================================================================
+document.addEventListener('DOMContentLoaded', () => {
+  STATE.sessionId = 'sb-' + Math.random().toString(36).slice(2, 10);
+  document.getElementById('session-link').value =
+    `https://getgruve.online/index.html?session=${STATE.sessionId}`;
+
+  loadDemoData();
+  renderLexicon();
+  renderGraph();
+  renderFlow();
+  renderWritersList();
+  tryConnectWebSocket();
+
+  document.getElementById('story-editor').addEventListener('input', onEditorInput);
+});
+
+// ================================================================
+// DEMO DATA — populates on first load so the UI doesn't feel empty
+// ================================================================
+function loadDemoData() {
+  const editor = document.getElementById('story-editor');
+  editor.value = `Chapter I — The Amber Gate
+
+Elenara Dawnmantle pulled her cloak tighter as the Thornmere fog rolled in from the eastern fen. Three days she had ridden from Caldervast, and still the Amber Gate eluded her. The Codex of Sigils, wrapped in oilskin across her saddlebag, felt heavier with every mile.
+
+"We follow the river," said Ossian, her guide — a half-blind tracker who claimed to have crossed the Thornmere seven times and survived six of them. He would not speak of the seventh.
+
+Above them, the Twin Moons were already rising, casting Vaelthorn shadows across the sodden earth. Somewhere in that darkness, the Pale Conclave waited.`;
+
+  STATE.lexicon = [
+    { id:'lex-1', name:'Elenara Dawnmantle', type:'character', description:'The protagonist. A scholar-knight dispatched by the High Archive to retrieve the Codex of Sigils from the Thornmere.', traits:['Determined','Scholarly','Wary of magic'], relations:[{id:'lex-2',label:'employs'},{id:'lex-5',label:'seeks'}], appearances:[1,2], mentions:8 },
+    { id:'lex-2', name:'Ossian', type:'character', description:'A half-blind tracker and guide, taciturn but unnervingly competent. His seventh crossing of the Thornmere is a source of quiet dread.', traits:['Cryptic','Skilled','Scarred'], relations:[{id:'lex-1',label:'guides'},{id:'lex-3',label:'knows'}], appearances:[1], mentions:4 },
+    { id:'lex-3', name:'Thornmere', type:'place', description:'A vast, fog-choked fenland east of Caldervast. Legends hold it as a liminal space where the living world bleeds into something older.', traits:['Treacherous','Fog-bound','Haunted'], relations:[{id:'lex-4',label:'contains'},{id:'lex-6',label:'borders'}], appearances:[1], mentions:5 },
+    { id:'lex-4', name:'Amber Gate', type:'place', description:'A ruined archway somewhere deep in the Thornmere. Said to mark the threshold between the mortal realm and the Pale Conclave\'s domain.', traits:['Ancient','Liminal','Sought'], relations:[{id:'lex-3',label:'within'},{id:'lex-7',label:'guarded by'}], appearances:[1], mentions:3 },
+    { id:'lex-5', name:'Codex of Sigils', type:'artifact', description:'A grimoire of binding signs, wrapped in oilskin, whose contents are classified by the High Archive. The object of Elenara\'s quest.', traits:['Dangerous','Ancient','Sought'], relations:[{id:'lex-1',label:'carried by'}], appearances:[1], mentions:3 },
+    { id:'lex-6', name:'Caldervast', type:'place', description:'The city from which Elenara departed — seat of the High Archive and center of scholarly authority in the realm.', traits:['Powerful','Distant','Institutional'], relations:[{id:'lex-1',label:'origin of'}], appearances:[1], mentions:2 },
+    { id:'lex-7', name:'Pale Conclave', type:'concept', description:'A secretive organization that dwells beyond the Amber Gate. Their motives and nature are unknown, but they are clearly aware of Elenara\'s approach.', traits:['Mysterious','Threatening','Ancient'], relations:[{id:'lex-4',label:'controls'},{id:'lex-1',label:'watching'}], appearances:[1], mentions:2 },
+    { id:'lex-8', name:'Twin Moons Rising', type:'event', description:'The nightly event when both moons appear simultaneously — said to be an omen of great consequence in Thornmere folklore.', traits:['Ominous','Recurring','Symbolic'], relations:[{id:'lex-3',label:'occurs over'}], appearances:[1], mentions:1 },
+  ];
+
+  STATE.segments = [
+    { id:'seg-1', title:'Chapter I — The Amber Gate', author:'The Chronicler', color:'#c8762a', timestamp:'Today, 09:14', excerpt:'Elenara Dawnmantle pulled her cloak tighter as the Thornmere fog rolled in from the eastern fen…', tags:['lex-1','lex-2','lex-3','lex-4'], active: true },
+    { id:'seg-2', title:'Chapter II — coming soon', author:'', color:'#3f6597', timestamp:'', excerpt:'', tags:[], active: false },
+  ];
+
+  STATE.authors = [
+    { name:'The Chronicler', color:'#c8762a', role:'Host · Author', status:'Active now', self: true },
+  ];
+}
+
+// ================================================================
+// LAYOUT
+// ================================================================
+function setLayout(name) {
+  const ws = document.getElementById('workspace');
+  ws.className = 'layout-' + name;
+  document.querySelectorAll('.layout-opt').forEach(b => b.classList.remove('active'));
+  const btn = document.getElementById('lo-' + name);
+  if (btn) btn.classList.add('active');
+}
+
+// ================================================================
+// LEXICON RENDER
+// ================================================================
+const TYPE_ICONS = { character:'👤', place:'🏔', artifact:'⚗', event:'⚡', concept:'◎' };
+const TYPE_LABELS = { character:'Character', place:'Place', artifact:'Artifact', event:'Event', concept:'Concept' };
+
+function renderLexicon() {
+  const grid = document.getElementById('lex-grid');
+  const filtered = STATE.lexicon.filter(e => {
+    const typeOk = STATE.typeFilter === 'all' || e.type === STATE.typeFilter;
+    const searchOk = !STATE.searchQuery || e.name.toLowerCase().includes(STATE.searchQuery) || (e.description || '').toLowerCase().includes(STATE.searchQuery);
+    return typeOk && searchOk;
+  });
+
+  document.getElementById('lex-count').textContent = `${STATE.lexicon.length} entries`;
+
+  if (filtered.length === 0) {
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">
+      <div class="empty-icon">◈</div>
+      <div class="empty-title">${STATE.lexicon.length === 0 ? 'Lexicon is empty' : 'No matches'}</div>
+      <div class="empty-text">${STATE.lexicon.length === 0 ? 'Write your story and click <em>Scan Story</em> to populate the lexicon.' : 'Try a different search or filter.'}</div>
+    </div>`;
+    return;
+  }
+
+  grid.innerHTML = filtered.map(e => `
+    <div class="lex-card" onclick="openDrawer('${e.id}')">
+      <div class="lex-card-badge badge-${e.type}"></div>
+      <div class="lex-card-type type-${e.type}">${TYPE_LABELS[e.type]}</div>
+      <div class="lex-card-name">${e.name}</div>
+      <div class="lex-card-snippet">${e.description || '—'}</div>
+    </div>
+  `).join('');
+}
+
+function filterLexicon(q) {
+  STATE.searchQuery = q.toLowerCase().trim();
+  renderLexicon();
+}
+
+function setTypeFilter(type, btn) {
+  STATE.typeFilter = type;
+  document.querySelectorAll('.lex-filter').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  renderLexicon();
+}
+
+// ================================================================
+// DETAIL DRAWER
+// ================================================================
+function openDrawer(id) {
+  const entry = STATE.lexicon.find(e => e.id === id);
+  if (!entry) return;
+  STATE.currentLexEntry = entry;
+
+  document.getElementById('drawer-icon').textContent = TYPE_ICONS[entry.type] || '?';
+  document.getElementById('drawer-name').textContent = entry.name;
+  document.getElementById('drawer-type').textContent = TYPE_LABELS[entry.type] || entry.type;
+
+  const relHtml = (entry.relations || []).map(r => {
+    const target = STATE.lexicon.find(e => e.id === r.id);
+    if (!target) return '';
+    return `<span class="relation-pill" onclick="openDrawer('${target.id}')">
+      <span class="relation-dot badge-${target.type}"></span>
+      <span style="color:var(--slate);font-size:0.65rem">${r.label}</span>
+      <span>${target.name}</span>
+    </span>`;
+  }).join('');
+
+  const traitsHtml = (entry.traits || []).map(t =>
+    `<span class="appearance-tag">${t}</span>`
+  ).join('');
+
+  document.getElementById('drawer-body').innerHTML = `
+    <div class="drawer-section">
+      <div class="drawer-section-title">Description</div>
+      <textarea class="edit-field" onchange="updateEntryDesc('${entry.id}', this.value)">${entry.description || ''}</textarea>
+    </div>
+    ${entry.traits?.length ? `
+    <div class="drawer-section">
+      <div class="drawer-section-title">Traits</div>
+      <div>${traitsHtml}</div>
+    </div>` : ''}
+    ${entry.relations?.length ? `
+    <div class="drawer-section">
+      <div class="drawer-section-title">Relationships</div>
+      <div>${relHtml}</div>
+    </div>` : ''}
+    <div class="drawer-section">
+      <div class="drawer-section-title">Mentions in Story</div>
+      <div style="font-family:var(--font-mono);font-size:0.72rem;color:var(--amber-lt)">${entry.mentions || 0} references detected</div>
+    </div>
+    <div class="drawer-section">
+      <div class="drawer-section-title">Add Note</div>
+      <textarea class="edit-field" placeholder="Personal notes, lore fragments, author reminders…" style="min-height:60px"></textarea>
+    </div>
+  `;
+
+  document.getElementById('detail-drawer').classList.add('open');
+}
+
+function closeDrawer() {
+  document.getElementById('detail-drawer').classList.remove('open');
+  STATE.currentLexEntry = null;
+}
+
+function updateEntryDesc(id, val) {
+  const e = STATE.lexicon.find(x => x.id === id);
+  if (e) { e.description = val; renderLexicon(); }
+}
+
+// ================================================================
+// RELATIONSHIP GRAPH (D3)
+// ================================================================
+let simulation, graphSvg, graphG, labelsVisible = true;
+
+function renderGraph() {
+  const container = document.getElementById('panel-graph').querySelector('.panel-body');
+  const w = container.clientWidth || 400;
+  const h = container.clientHeight || 300;
+
+  d3.select('#graph-svg').selectAll('*').remove();
+  graphSvg = d3.select('#graph-svg').attr('viewBox', `0 0 ${w} ${h}`);
+
+  const defs = graphSvg.append('defs');
+  defs.append('marker').attr('id','arrow').attr('viewBox','0 -4 10 8')
+    .attr('refX',18).attr('markerWidth',6).attr('markerHeight',6).attr('orient','auto')
+    .append('path').attr('d','M0,-4L10,0L0,4').attr('fill','#b9a06f');
+
+  const zoom = d3.zoom().scaleExtent([0.3, 3]).on('zoom', e => graphG.attr('transform', e.transform));
+  graphSvg.call(zoom);
+  graphG = graphSvg.append('g');
+
+  const nodes = STATE.lexicon.map(e => ({ id: e.id, name: e.name, type: e.type }));
+  const links = [];
+  STATE.lexicon.forEach(e => {
+    (e.relations || []).forEach(r => {
+      if (STATE.lexicon.find(x => x.id === r.id))
+        links.push({ source: e.id, target: r.id, label: r.label });
+    });
+  });
+
+  if (nodes.length === 0) return;
+
+  const typeColor = { character:'#3f6597', place:'#4a8a57', artifact:'#985a9c', event:'#b23a48', concept:'#a9772a' };
+
+  simulation = d3.forceSimulation(nodes)
+    .force('link', d3.forceLink(links).id(d => d.id).distance(90))
+    .force('charge', d3.forceManyBody().strength(-200))
+    .force('center', d3.forceCenter(w/2, h/2))
+    .force('collision', d3.forceCollide(28));
+
+  const link = graphG.append('g').selectAll('line').data(links).join('line')
+    .attr('class','link').attr('marker-end','url(#arrow)');
+
+  const node = graphG.append('g').selectAll('g').data(nodes).join('g')
+    .attr('class','node').call(
+      d3.drag()
+        .on('start', (e,d) => { if(!e.active) simulation.alphaTarget(0.3).restart(); d.fx=d.x; d.fy=d.y; })
+        .on('drag',  (e,d) => { d.fx=e.x; d.fy=e.y; })
+        .on('end',   (e,d) => { if(!e.active) simulation.alphaTarget(0); d.fx=null; d.fy=null; })
+    )
+    .on('click', (e,d) => openDrawer(d.id));
+
+  node.append('circle').attr('r', d => d.type === 'character' ? 14 : 11)
+    .attr('fill', d => typeColor[d.type] || '#888')
+    .attr('stroke', d => d3.color(typeColor[d.type])?.darker(1).formatHex() || '#555');
+
+  node.append('text').attr('dy', 22).attr('text-anchor','middle')
+    .text(d => d.name.split(' ')[0]).attr('class','node-label');
+
+  simulation.on('tick', () => {
+    link.attr('x1',d=>d.source.x).attr('y1',d=>d.source.y)
+        .attr('x2',d=>d.target.x).attr('y2',d=>d.target.y);
+    node.attr('transform', d => `translate(${d.x},${d.y})`);
+  });
+}
+
+function toggleGraphLabels() {
+  labelsVisible = !labelsVisible;
+  d3.selectAll('.node-label').attr('opacity', labelsVisible ? 1 : 0);
+}
+
+function resetGraph() {
+  if (simulation) { simulation.alpha(1).restart(); }
+}
+
+// ================================================================
+// STORY FLOW
+// ================================================================
+function renderFlow() {
+  const container = document.getElementById('flow-container');
+  if (STATE.segments.length === 0) {
+    container.innerHTML = `<div class="empty-state"><div class="empty-icon">⟿</div><div class="empty-title">No segments yet</div><div class="empty-text">Your story arc will appear here as you write chapters and scenes.</div></div>`;
+    return;
+  }
+
+  container.innerHTML = STATE.segments.map((seg, i) => {
+    const tagsHtml = seg.tags.map(tid => {
+      const e = STATE.lexicon.find(x => x.id === tid);
+      if (!e) return '';
+      return `<span class="flow-tag type-${e.type}" style="border-color:currentColor">${e.name}</span>`;
+    }).join('');
+
+    return `
+      <div class="flow-segment">
+        <div class="flow-spine">
+          <div class="flow-node ${seg.active ? 'active' : ''}"></div>
+          ${i < STATE.segments.length - 1 ? '<div class="flow-line"></div>' : ''}
+        </div>
+        <div class="flow-content">
+          ${seg.author ? `
+            <div class="flow-author">
+              <div class="flow-author-color" style="background:${seg.color}"></div>
+              ${seg.author} <span class="flow-timestamp">${seg.timestamp}</span>
+            </div>` : ''}
+          <div style="font-family:var(--font-display);font-size:0.9rem;color:var(--vellum);margin-bottom:4px">${seg.title}</div>
+          ${seg.excerpt ? `<div class="flow-text">${seg.excerpt}</div>` : ''}
+          ${tagsHtml ? `<div class="flow-tags">${tagsHtml}</div>` : ''}
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  container.innerHTML += `<div class="flow-add" onclick="addFlowSegment()">+ Add Chapter / Scene</div>`;
+}
+
+function addFlowSegment() {
+  const title = prompt('Chapter or scene title:');
+  if (!title) return;
+  STATE.segments.push({
+    id: 'seg-' + Date.now(), title, author: STATE.authorName,
+    color: STATE.authorColor, timestamp: 'Just now', excerpt: '', tags: [], active: false
+  });
+  renderFlow();
+}
+
+// ================================================================
+// SCANNING (Ollama integration)
+// ================================================================
+let scanDebounce = null;
+function onEditorInput() {
+  clearTimeout(scanDebounce);
+  scanDebounce = setTimeout(() => broadcastText(), 2000);
+}
+
+async function triggerScan() {
+  if (STATE.scanning) return;
+  const text = document.getElementById('story-editor').value.trim();
+  if (!text) { showToast('Write something first!', 'warn'); return; }
+
+  STATE.scanning = true;
+  showScanOverlay(true);
+  updateScanProgress(10);
+
+  try {
+    await scanWithOllama(text);
+  } catch(err) {
+    console.warn('Ollama unavailable, using fallback NER:', err.message);
+    await scanFallback(text);
+  }
+
+  updateScanProgress(100);
+  await sleep(400);
+  showScanOverlay(false);
+  STATE.scanning = false;
+  renderLexicon();
+  renderGraph();
+  renderFlow();
+  showToast(`Lexicon updated — ${STATE.lexicon.length} entries`, 'success');
+}
+
+async function scanWithOllama(text) {
+  const prompt = `You are a literary analysis assistant. Analyze the following story text and extract entities into a JSON array.
+
+For each entity found, produce an object with these fields:
+- "name": string (entity name)
+- "type": one of "character" | "place" | "artifact" | "event" | "concept"
+- "description": 1-2 sentence description based on context
+- "traits": array of 2-4 adjective strings
+- "mentions": approximate count of how many times this entity appears
+
+Return ONLY a raw JSON array, no markdown, no explanation. Example format:
+[{"name":"Elenara","type":"character","description":"...","traits":["brave"],"mentions":3}]
+
+Story text:
+${text.slice(0, 3000)}`;
+
+  updateScanProgress(30);
+
+  const response = await fetch(`${STATE.ollamaUrl}/api/generate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'llama3.2', prompt, stream: false }),
+    signal: AbortSignal.timeout(30000),
+  });
+
+  updateScanProgress(70);
+
+  if (!response.ok) throw new Error(`Ollama HTTP ${response.status}`);
+  const data = await response.json();
+  const rawJson = data.response?.replace(/```json|```/g,'').trim();
+  const entities = JSON.parse(rawJson);
+  mergeEntities(entities);
+  updateScanProgress(90);
+}
+
+async function scanFallback(text) {
+  // Lightweight client-side NER using heuristics
+  updateScanProgress(40);
+  await sleep(500);
+
+  const lines = text.split(/\n+/);
+  const words = text.match(/\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\b/g) || [];
+  const candidates = {};
+
+  words.forEach(w => {
+    if (w.length < 3) return;
+    const stopWords = new Set(['The','And','But','For','You','She','He','It','We','They','His','Her','Our','Their','That','This','These','Those','From','Into','With','Upon','When','Then','Chapter','Part']);
+    if (stopWords.has(w)) return;
+    candidates[w] = (candidates[w] || 0) + 1;
+  });
+
+  // Known pattern matching
+  const charPatterns = /\b([A-Z][a-z]+ [A-Z][a-z]+|[A-Z][a-z]{3,})\b(?=\s+(?:said|called|pulled|rode|looked|felt|knew|walked|ran|spoke))/g;
+  const placePatterns = /\b(?:the\s+)?([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)\b(?=\s+(?:fog|valley|forest|gate|city|town|mountain|river|sea|road|pass|bridge|tower|castle|keep|hall|inn))/gi;
+
+  const entities = [];
+  const seen = new Set(STATE.lexicon.map(e => e.name.toLowerCase()));
+
+  Object.entries(candidates).forEach(([name, count]) => {
+    if (count < 1 || seen.has(name.toLowerCase())) return;
+    seen.add(name.toLowerCase());
+
+    const lc = name.toLowerCase();
+    let type = 'concept';
+    if (/gate|vale|mere|wood|hall|city|town|forest|mountain|valley|pass|road|realm|land|fen|keep|tower/i.test(lc)) type = 'place';
+    else if (/codex|tome|blade|sword|ring|staff|crown|scroll|gem|stone|relic/i.test(lc)) type = 'artifact';
+    else if (/conclave|order|guild|pact|war|battle|siege|accord|rising|fall/i.test(lc)) type = 'event';
+    else if (/rite|magic|power|doctrine|law|prophecy/i.test(lc)) type = 'concept';
+    else if (count >= 2) type = 'character';
+
+    entities.push({ name, type, description: `Mentioned ${count} time(s) in the text.`, traits: [], mentions: count });
+  });
+
+  updateScanProgress(80);
+  mergeEntities(entities);
+}
+
+function mergeEntities(entities) {
+  entities.forEach(e => {
+    const existing = STATE.lexicon.find(x => x.name.toLowerCase() === e.name.toLowerCase());
+    if (existing) {
+      if (e.description && e.description.length > existing.description?.length) existing.description = e.description;
+      if (e.mentions) existing.mentions = e.mentions;
+    } else {
+      STATE.lexicon.push({
+        id: 'lex-' + Date.now() + Math.random().toString(36).slice(2,6),
+        name: e.name, type: e.type,
+        description: e.description || '',
+        traits: e.traits || [],
+        relations: [],
+        appearances: [1],
+        mentions: e.mentions || 1,
+      });
+    }
+  });
+}
+
+function showScanOverlay(visible) {
+  document.getElementById('scan-overlay').classList.toggle('visible', visible);
+  document.getElementById('conn-dot').className = 'status-dot' + (visible ? ' scanning' : '');
+  document.getElementById('conn-label').textContent = visible ? 'Scanning…' : 'Offline';
+}
+
+function updateScanProgress(pct) {
+  document.getElementById('scan-progress').style.width = pct + '%';
+}
+
+// ================================================================
+// WEBSOCKET COLLABORATION
+// ================================================================
+function tryConnectWebSocket() {
+  // Try local Scriptorium server — will gracefully degrade if not running
+  try {
+    const ws = new WebSocket('ws://localhost:3737');
+    ws.onopen = () => {
+      STATE.ws = ws;
+      document.getElementById('conn-dot').className = 'status-dot connected';
+      document.getElementById('conn-label').textContent = 'Live';
+      ws.send(JSON.stringify({ type: 'join', session: STATE.sessionId, name: STATE.authorName, color: STATE.authorColor }));
+    };
+    ws.onmessage = e => handleWsMessage(JSON.parse(e.data));
+    ws.onclose = () => {
+      STATE.ws = null;
+      document.getElementById('conn-dot').className = 'status-dot';
+      document.getElementById('conn-label').textContent = 'Offline';
+    };
+    ws.onerror = () => {}; // silent — server not running is expected
+  } catch(e) {}
+}
+
+function handleWsMessage(msg) {
+  switch(msg.type) {
+    case 'text_update':
+      if (msg.authorName !== STATE.authorName) {
+        // Merge remote text (simplified — a real impl would use CRDT/OT)
+        const editor = document.getElementById('story-editor');
+        if (msg.text && msg.text !== editor.value) {
+          editor.value = msg.text;
+          showToast(`${msg.authorName} updated the story`, 'warn');
+        }
+      }
+      break;
+    case 'lexicon_sync':
+      if (msg.lexicon) { mergeEntities(msg.lexicon); renderLexicon(); renderGraph(); }
+      break;
+    case 'peer_joined':
+      if (!STATE.authors.find(a => a.name === msg.name)) {
+        STATE.authors.push({ name: msg.name, color: msg.color, role: 'Writer', status: 'Active now', self: false });
+        renderWritersList();
+        showToast(`${msg.name} joined the story`, 'success');
+        addCollabCursor(msg.name, msg.color);
+      }
+      break;
+    case 'peer_left':
+      STATE.authors = STATE.authors.filter(a => a.name !== msg.name);
+      renderWritersList();
+      removeCollabCursor(msg.name);
+      break;
+  }
+}
+
+function broadcastText() {
+  if (STATE.ws?.readyState === WebSocket.OPEN) {
+    const text = document.getElementById('story-editor').value;
+    STATE.ws.send(JSON.stringify({ type: 'text_update', text, authorName: STATE.authorName }));
+  }
+}
+
+function addCollabCursor(name, color) {
+  const cursors = document.getElementById('collab-cursors');
+  const el = document.createElement('div');
+  el.className = 'collab-cursor';
+  el.id = 'cursor-' + name;
+  el.textContent = name.split(' ')[0];
+  el.style.background = color;
+  cursors.appendChild(el);
+}
+
+function removeCollabCursor(name) {
+  document.getElementById('cursor-' + name)?.remove();
+}
+
+// ================================================================
+// INVITE MODAL
+// ================================================================
+function openInviteModal() {
+  document.getElementById('invite-modal').classList.add('open');
+}
+function closeInviteModal() {
+  document.getElementById('invite-modal').classList.remove('open');
+}
+function copySessionLink() {
+  const link = document.getElementById('session-link').value;
+  navigator.clipboard.writeText(link).then(() => showToast('Link copied to clipboard', 'success'));
+}
+function updateAuthorName(val) {
+  STATE.authorName = val || 'Anonymous';
+  document.getElementById('author-name-display').textContent = STATE.authorName;
+}
+
+function renderWritersList() {
+  const list = document.getElementById('writers-list');
+  if (STATE.authors.length === 0) { list.innerHTML = ''; return; }
+  list.innerHTML = STATE.authors.map(a => `
+    <div class="writer-entry">
+      <div class="writer-avatar" style="background:${a.color}">${(a.name||'?')[0].toUpperCase()}</div>
+      <div class="writer-info">
+        <div class="writer-name">${a.name}${a.self ? ' (you)' : ''}</div>
+        <div class="writer-role">${a.role}</div>
+      </div>
+      <div class="writer-status">${a.status}</div>
+    </div>
+  `).join('');
+}
+
+// ================================================================
+// EXPORT
+// ================================================================
+function exportLexicon() {
+  const data = {
+    story: document.getElementById('story-title').value,
+    exported: new Date().toISOString(),
+    lexicon: STATE.lexicon,
+    segments: STATE.segments,
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = (document.getElementById('story-title').value || 'scriptorium') + '-lexicon.json';
+  a.click();
+  showToast('Lexicon exported', 'success');
+}
+
+// ================================================================
+// EDITOR HELPERS
+// ================================================================
+function formatText(type) {
+  const ta = document.getElementById('story-editor');
+  const start = ta.selectionStart, end = ta.selectionEnd;
+  const selected = ta.value.slice(start, end);
+  if (!selected) return;
+  const wrapped = type === 'bold' ? `**${selected}**` : `_${selected}_`;
+  ta.value = ta.value.slice(0,start) + wrapped + ta.value.slice(end);
+  ta.focus(); ta.setSelectionRange(start, start + wrapped.length);
+}
+
+function insertSectionBreak() {
+  const ta = document.getElementById('story-editor');
+  const pos = ta.selectionStart;
+  const br = '\n\n* * *\n\n';
+  ta.value = ta.value.slice(0, pos) + br + ta.value.slice(pos);
+  ta.focus(); ta.setSelectionRange(pos + br.length, pos + br.length);
+}
+
+function addEntryManual() {
+  const name = prompt('Entry name:');
+  if (!name) return;
+  const types = ['character','place','artifact','event','concept'];
+  const type = prompt('Type (character / place / artifact / event / concept):')?.toLowerCase();
+  if (!types.includes(type)) { showToast('Invalid type', 'warn'); return; }
+  STATE.lexicon.push({ id:'lex-'+Date.now(), name, type, description:'', traits:[], relations:[], appearances:[], mentions:0 });
+  renderLexicon();
+  renderGraph();
+  showToast(`"${name}" added to lexicon`, 'success');
+}
+
+// ================================================================
+// TOAST
+// ================================================================
+let toastTimer;
+function showToast(msg, kind='') {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.className = 'show' + (kind ? ' '+kind : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.className = '', 3000);
+}
+
+// ================================================================
+// UTILS
+// ================================================================
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+// Resize graph when layout changes
+new ResizeObserver(() => renderGraph()).observe(document.getElementById('panel-graph'));
+</script>
+</body>
+</html>
