@@ -680,6 +680,32 @@
     .lib-story:hover .lib-story-del { opacity: 1; }
     .lib-story-del:hover { color: var(--crimson); }
     .lib-empty { padding: 6px 10px 6px 22px; font-size: 0.85rem; font-style: italic; color: var(--slate); }
+    .lib-act.danger:hover { color: var(--crimson); background: rgba(156,59,46,0.12); }
+
+    /* Trash */
+    .lib-trash { margin-top: 10px; border-top: 1px solid var(--aged); padding-top: 6px; }
+    .lib-trash-head {
+      display: flex; align-items: center; gap: 7px;
+      padding: 6px 9px; border-radius: 8px; cursor: pointer;
+      font-family: var(--font-label); font-size: 0.9rem; letter-spacing: 0.03em;
+      color: var(--slate); transition: all 0.13s;
+    }
+    .lib-trash-head:hover { background: rgba(74,56,28,0.05); color: var(--mist); }
+    .lib-trash-count {
+      background: var(--aged); color: var(--ink); border-radius: 10px;
+      font-size: 0.72rem; padding: 0 7px; line-height: 1.5;
+    }
+    .lib-trash-caret { margin-left: auto; font-size: 0.7rem; opacity: 0.7; }
+    .lib-trash-body { display: flex; flex-direction: column; gap: 1px; padding: 3px 2px 4px; }
+    .lib-trash-item {
+      display: flex; align-items: center; gap: 6px;
+      padding: 5px 8px 5px 14px; border-radius: 7px;
+      font-size: 0.9rem; color: var(--mist);
+    }
+    .lib-trash-item:hover { background: rgba(74,56,28,0.05); }
+    .lib-trash-item:hover .lib-act { opacity: 1; }
+    .lib-trash-item .lib-act { opacity: 0.55; }
+    .lib-trash-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
     /* ===== SAVE INDICATOR ===== */
     .save-status {
@@ -940,6 +966,7 @@ const TYPE_COLOR = { character:'#3f6597', place:'#4a8a57', artifact:'#985a9c', e
 
 const STATE = {
   workspaces: [],            // [{id,name,stories:[{id,title,updatedAt}]}]
+  trash: { workspaces: [], stories: [] },
   activeWorkspaceId: null,
   activeStoryId: null,
   lexicon: [],               // active story's working copy
@@ -990,8 +1017,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 // ================================================================
 async function loadLibrary() {
   try {
-    const data = await apiGet('/api/workspaces');
+    const [data, trash] = await Promise.all([apiGet('/api/workspaces'), apiGet('/api/trash')]);
     STATE.workspaces = data.workspaces || [];
+    STATE.trash = trash || { workspaces: [], stories: [] };
   } catch (err) {
     showToast('Cannot reach the server — start it with “npm start”.', 'warn');
     return;
@@ -1016,28 +1044,58 @@ function firstStory() {
   return null;
 }
 
+let trashOpen = false;
 function renderSidebar() {
   const body = document.getElementById('library-body');
-  if (!STATE.workspaces.length) { body.innerHTML = `<div class="lib-empty">No workspaces yet — add one above.</div>`; return; }
-  body.innerHTML = STATE.workspaces.map(w => `
+  const wsHtml = STATE.workspaces.length ? STATE.workspaces.map(w => `
     <div class="lib-ws">
       <div class="lib-ws-head">
         <span class="lib-ws-name" title="${esc(w.name)}">${esc(w.name)}</span>
         <div class="lib-ws-actions">
           <button class="lib-act" title="New story" onclick="createStory('${w.id}')">＋</button>
           <button class="lib-act" title="Rename workspace" onclick="renameWorkspace('${w.id}')">✎</button>
-          <button class="lib-act" title="Delete workspace" onclick="deleteWorkspace('${w.id}')">🗑</button>
+          <button class="lib-act" title="Move workspace to Trash" onclick="deleteWorkspace('${w.id}')">🗑</button>
         </div>
       </div>
       <div class="lib-stories">
         ${(w.stories||[]).length ? w.stories.map(s => `
           <div class="lib-story ${s.id===STATE.activeStoryId?'active':''}" onclick="openStory('${s.id}')" title="${esc(s.title)}">
             <span style="flex:1;overflow:hidden;text-overflow:ellipsis">${esc(s.title) || 'Untitled'}</span>
-            <button class="lib-story-del" title="Delete story" onclick="deleteStory('${s.id}', event)">✕</button>
+            <button class="lib-story-del" title="Move story to Trash" onclick="deleteStory('${s.id}', event)">✕</button>
           </div>`).join('') : `<div class="lib-empty">No stories yet</div>`}
       </div>
-    </div>`).join('');
+    </div>`).join('') : `<div class="lib-empty">No workspaces yet — add one above.</div>`;
+
+  const t = STATE.trash || { workspaces: [], stories: [] };
+  const trashCount = t.workspaces.length + t.stories.length;
+  let trashHtml = '';
+  if (trashCount) {
+    trashHtml = `
+    <div class="lib-trash">
+      <div class="lib-trash-head" onclick="toggleTrash()">
+        <span>🗑 Trash</span><span class="lib-trash-count">${trashCount}</span>
+        <span class="lib-trash-caret">${trashOpen ? '▾' : '▸'}</span>
+      </div>
+      ${trashOpen ? `<div class="lib-trash-body">
+        ${t.workspaces.map(w => `
+          <div class="lib-trash-item" title="Workspace · ${esc(w.name)}">
+            <span class="lib-trash-name">📁 ${esc(w.name)}</span>
+            <button class="lib-act" title="Restore workspace" onclick="restoreWorkspace('${w.id}')">⤺</button>
+            <button class="lib-act danger" title="Delete forever" onclick="purgeWorkspace('${w.id}')">✕</button>
+          </div>`).join('')}
+        ${t.stories.map(s => `
+          <div class="lib-trash-item" title="${esc(s.title)} · ${esc(s.workspaceName)}">
+            <span class="lib-trash-name">📖 ${esc(s.title)}</span>
+            <button class="lib-act" title="Restore story" onclick="restoreStory('${s.id}')">⤺</button>
+            <button class="lib-act danger" title="Delete forever" onclick="purgeStory('${s.id}')">✕</button>
+          </div>`).join('')}
+      </div>` : ''}
+    </div>`;
+  }
+  body.innerHTML = wsHtml + trashHtml;
 }
+function toggleTrash() { trashOpen = !trashOpen; renderSidebar(); }
+async function refreshTrash() { try { STATE.trash = await apiGet('/api/trash'); } catch {} }
 
 function toggleSidebar() {
   const open = document.body.classList.toggle('library-open');
@@ -1097,13 +1155,13 @@ async function renameWorkspace(id) {
 }
 async function deleteWorkspace(id) {
   const ws = STATE.workspaces.find(w => w.id === id); if (!ws) return;
-  if (!confirm(`Delete workspace “${ws.name}” and all of its stories? This cannot be undone.`)) return;
-  await apiSend('DELETE', '/api/workspaces/' + id);
+  await apiSend('DELETE', '/api/workspaces/' + id);           // soft delete
   const hadActive = (ws.stories||[]).some(s => s.id === STATE.activeStoryId);
   STATE.workspaces = STATE.workspaces.filter(w => w.id !== id);
-  if (hadActive) { STATE.activeStoryId = null; const t = firstStory(); renderSidebar(); t ? await openStory(t.id) : renderActiveStory(null); }
-  else renderSidebar();
-  showToast('Workspace deleted', 'warn');
+  await refreshTrash();
+  if (hadActive) { STATE.activeStoryId = null; const t = firstStory(); t ? await openStory(t.id) : renderActiveStory(null); }
+  renderSidebar();
+  showToast(`“${ws.name}” moved to Trash`, 'warn');
 }
 
 // ── Story CRUD ──
@@ -1120,12 +1178,37 @@ async function createStory(workspaceId) {
 async function deleteStory(id, ev) {
   ev?.stopPropagation();
   const story = findStory(id); if (!story) return;
-  if (!confirm(`Delete “${story.title}”? This cannot be undone.`)) return;
-  await apiSend('DELETE', '/api/stories/' + id);
+  const title = story.title;
+  await apiSend('DELETE', '/api/stories/' + id);             // soft delete
   STATE.workspaces.forEach(w => { w.stories = (w.stories||[]).filter(s => s.id !== id); });
-  if (STATE.activeStoryId === id) { STATE.activeStoryId = null; const t = firstStory(); renderSidebar(); t ? await openStory(t.id) : renderActiveStory(null); }
-  else renderSidebar();
-  showToast('Story deleted', 'warn');
+  await refreshTrash();
+  if (STATE.activeStoryId === id) { STATE.activeStoryId = null; const t = firstStory(); t ? await openStory(t.id) : renderActiveStory(null); }
+  renderSidebar();
+  showToast(`“${title}” moved to Trash`, 'warn');
+}
+
+// ── Restore / permanently delete from Trash ──
+async function restoreWorkspace(id) {
+  await apiSend('POST', '/api/workspaces/' + id + '/restore');
+  await loadLibrary();
+  showToast('Workspace restored', 'success');
+}
+async function restoreStory(id) {
+  await apiSend('POST', '/api/stories/' + id + '/restore');
+  await loadLibrary();
+  showToast('Story restored', 'success');
+}
+async function purgeWorkspace(id) {
+  if (!confirm('Permanently delete this workspace and its stories? This cannot be undone.')) return;
+  await apiSend('DELETE', '/api/workspaces/' + id + '?purge=true');
+  await refreshTrash(); renderSidebar();
+  showToast('Workspace permanently deleted', 'warn');
+}
+async function purgeStory(id) {
+  if (!confirm('Permanently delete this story? This cannot be undone.')) return;
+  await apiSend('DELETE', '/api/stories/' + id + '?purge=true');
+  await refreshTrash(); renderSidebar();
+  showToast('Story permanently deleted', 'warn');
 }
 
 // ================================================================

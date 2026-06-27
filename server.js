@@ -115,7 +115,7 @@ function storySummary(s) { return { id: s.id, title: s.title, updatedAt: s.updat
 function workspacePayload(ws) {
   const stories = (ws.storyOrder || [])
     .map(id => store.stories[id])
-    .filter(Boolean)
+    .filter(s => s && !s.deletedAt)        // hide trashed stories
     .map(storySummary);
   return { id: ws.id, name: ws.name, createdAt: ws.createdAt, updatedAt: ws.updatedAt, stories };
 }
@@ -130,9 +130,26 @@ app.get('/api/health', (_, res) => res.json({ ok: true, model: OLLAMA_MODEL }));
 // ── Workspaces ──
 app.get('/api/workspaces', (_, res) => {
   const list = Object.values(store.workspaces)
+    .filter(w => !w.deletedAt)             // hide trashed workspaces
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .map(workspacePayload);
   res.json({ workspaces: list });
+});
+
+// Trash: soft-deleted workspaces, plus soft-deleted stories whose workspace is still live.
+app.get('/api/trash', (_, res) => {
+  const workspaces = Object.values(store.workspaces)
+    .filter(w => w.deletedAt)
+    .sort((a, b) => b.deletedAt.localeCompare(a.deletedAt))
+    .map(w => ({
+      id: w.id, name: w.name, deletedAt: w.deletedAt,
+      storyCount: (w.storyOrder || []).filter(id => store.stories[id] && !store.stories[id].deletedAt).length,
+    }));
+  const stories = Object.values(store.stories)
+    .filter(s => s.deletedAt && store.workspaces[s.workspaceId] && !store.workspaces[s.workspaceId].deletedAt)
+    .sort((a, b) => b.deletedAt.localeCompare(a.deletedAt))
+    .map(s => ({ id: s.id, title: s.title, deletedAt: s.deletedAt, workspaceId: s.workspaceId, workspaceName: store.workspaces[s.workspaceId]?.name }));
+  res.json({ workspaces, stories });
 });
 
 app.post('/api/workspaces', (req, res) => {
@@ -155,10 +172,23 @@ app.patch('/api/workspaces/:id', (req, res) => {
 app.delete('/api/workspaces/:id', (req, res) => {
   const ws = store.workspaces[req.params.id];
   if (!ws) return res.status(404).json({ error: 'workspace not found' });
-  (ws.storyOrder || []).forEach(sid => delete store.stories[sid]);
-  delete store.workspaces[req.params.id];
+  if (req.query.purge === 'true') {                  // permanent
+    (ws.storyOrder || []).forEach(sid => delete store.stories[sid]);
+    delete store.workspaces[req.params.id];
+  } else {                                            // soft delete → Trash
+    ws.deletedAt = now();
+  }
   scheduleSave();
   res.json({ ok: true });
+});
+
+app.post('/api/workspaces/:id/restore', (req, res) => {
+  const ws = store.workspaces[req.params.id];
+  if (!ws) return res.status(404).json({ error: 'workspace not found' });
+  delete ws.deletedAt;
+  ws.updatedAt = now();
+  scheduleSave();
+  res.json(workspacePayload(ws));
 });
 
 // ── Stories ──
@@ -194,11 +224,26 @@ app.patch('/api/stories/:id', (req, res) => {
 app.delete('/api/stories/:id', (req, res) => {
   const s = store.stories[req.params.id];
   if (!s) return res.status(404).json({ error: 'story not found' });
-  const ws = store.workspaces[s.workspaceId];
-  if (ws) ws.storyOrder = ws.storyOrder.filter(x => x !== s.id);
-  delete store.stories[req.params.id];
+  if (req.query.purge === 'true') {                  // permanent
+    const ws = store.workspaces[s.workspaceId];
+    if (ws) ws.storyOrder = ws.storyOrder.filter(x => x !== s.id);
+    delete store.stories[req.params.id];
+  } else {                                            // soft delete → Trash (kept in storyOrder)
+    s.deletedAt = now();
+  }
   scheduleSave();
   res.json({ ok: true });
+});
+
+app.post('/api/stories/:id/restore', (req, res) => {
+  const s = store.stories[req.params.id];
+  if (!s) return res.status(404).json({ error: 'story not found' });
+  delete s.deletedAt;
+  s.updatedAt = now();
+  const ws = store.workspaces[s.workspaceId];
+  if (ws && !ws.storyOrder.includes(s.id)) ws.storyOrder.push(s.id);
+  scheduleSave();
+  res.json(storySummary(s));
 });
 
 function applyStoryPatch(s, patch) {
