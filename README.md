@@ -1,6 +1,6 @@
 # Scriptorium — Collaborative World Builder
 
-A multi-author story writing platform with AI-assisted lexicon extraction, relationship graphs, and story flow tracking. Built to deploy at **https://getgruve.online**.
+A multi-author story-writing platform with AI-assisted lexicon extraction, relationship graphs, and story-flow tracking. Organize your work into **workspaces** of multiple **stories**, all persisted server-side. Runs identically on your own machine or on a gruve node.
 
 ---
 
@@ -8,131 +8,103 @@ A multi-author story writing platform with AI-assisted lexicon extraction, relat
 
 | Panel | What it does |
 |---|---|
-| **Story Editor** | Real-time collaborative writing with co-author cursor indicators |
-| **Lexicon** | Dictionary of characters, places, artifacts, events & concepts — auto-extracted by your local LLM |
-| **Relationship Graph** | D3 force-directed network showing how entities connect |
-| **Story Flow** | Chronological arc showing chapters, scenes, and who wrote what |
+| **The Library** | Sidebar of workspaces, each holding many stories. Create, rename, delete, and switch between them; everything auto-saves. |
+| **Story Editor** | Real-time collaborative writing with co-author cursor indicators. |
+| **Lexicon** | Dictionary of characters, places, artifacts, events & concepts — auto-extracted via your local LLM. |
+| **Relationship Graph** | D3 force-directed network. **Layerable** — toggle each entity type on/off from the legend. |
+| **Story Flow** | Chronological arc showing chapters, scenes, and who wrote what. |
 
-**Scanning** calls your local Ollama instance (`llama3.2` by default). If Ollama is unavailable, a built-in heuristic NER fallback extracts capitalized proper nouns automatically.
-
-**Collaboration** uses a WebSocket server you run locally. Peers connect via a shareable session URL. Works entirely on your LAN or over a tunnel (ngrok, Tailscale).
+- **One server instance = one user's library.** Workspaces and stories live in `data/store.json` (written atomically). Nothing is lost on refresh.
+- **Scanning** routes through the server's `/api/scan` proxy to your Ollama instance (`llama3.2` by default). If Ollama is unreachable, a built-in heuristic NER fallback runs in-browser.
+- **Collaboration** is per-story: each story is its own live WebSocket room. Share a story link and co-authors join that room.
+- **Export** the active story to **PDF**, **Word (.docx)**, or **JSON** — manuscript followed by a worldbook appendix (lexicon grouped by type, with traits and relationships).
 
 ---
 
 ## Quick Start
 
-### 1. Stand-alone (no collaboration, no LLM)
-Just open `index.html` in a browser. Demo data loads automatically. Hit **Scan Story** and the fallback NER runs in-browser.
-
-### 2. With local Ollama
 ```bash
-# Pull a model
-ollama pull llama3.2
-
-# Open index.html — Scan Story will call localhost:11434 automatically
-```
-
-### 3. With real-time collaboration
-```bash
-cd server
 npm install
-node server.js
+npm start
 ```
-Then open `http://localhost:3737` and share the session link with co-authors.
+
+Then open **http://localhost:3737**. A demo workspace + story is seeded on first run.
 
 **Environment variables:**
 ```
-PORT=3737
-OLLAMA_URL=http://localhost:11434
-OLLAMA_MODEL=llama3.2
+PORT=3737                         # HTTP + WebSocket port
+OLLAMA_URL=http://localhost:11434 # where the scan proxy looks for Ollama
+OLLAMA_MODEL=llama3.2             # model used for scanning
+DATA_DIR=./data                   # where the library is persisted
 ```
 
-### 4. Remote access (over the internet)
+To enable LLM scanning, run Ollama alongside the server:
 ```bash
-# Option A — ngrok
-npx ngrok http 3737
-
-# Option B — Tailscale Serve
-tailscale serve 3737
+ollama pull llama3.2
 ```
-Share the resulting URL. Co-authors open it in their browsers; they connect back to your machine's WebSocket server.
+Without it, **Scan Story** still works via the in-browser fallback.
 
 ---
 
-## Deploying to getgruve.online
+## Running locally vs. on gruve
 
-The **front-end** (`index.html`) is fully static and can be hosted at `https://getgruve.online/index.html` directly.
+The **same build runs both ways** — the front-end derives its API and WebSocket URLs from `window.location`, so there is nothing host-specific to edit.
 
-The **server** (`server/server.js`) must run on the story initiator's local machine. When a co-author visits the hosted `index.html`, they receive a `?session=...` URL parameter pointing back to the initiator's machine via ngrok/Tailscale.
+- **Locally:** `npm start`, open `http://localhost:3737`.
+- **On a gruve node:** run the same server on the node; it serves the front-end and the API/WS on the node's host. Because scanning goes through the server's `/api/scan` proxy, the browser never needs to reach your Ollama directly — the server (running where Ollama is) does.
 
 ```
-Co-author browser  ──────►  getgruve.online/index.html  (static hosting)
-       │
-       └──WebSocket──►  initiator's machine:3737  (local server)
-                                │
-                                └──HTTP──►  localhost:11434  (Ollama)
+Browser ──HTTP/WS──► Scriptorium server (local machine or gruve node)
+                          │
+                          ├── data/store.json   (workspaces + stories)
+                          └── /api/scan ──HTTP──► Ollama (localhost:11434)
 ```
 
-### Deployment checklist
-- [ ] Upload `index.html` (and optionally `assets/`) to your web host
-- [ ] Update `OLLAMA_URL` in `index.html` if needed (line: `ollamaUrl: 'http://localhost:11434'`)
-- [ ] Run `node server/server.js` on the host machine before each session
-- [ ] Use ngrok/Tailscale to get a public tunnel URL if collaborators are remote
-- [ ] Share session link via the **Invite Writers** button
+For remote collaborators on a local server, expose it with a tunnel:
+```bash
+npx ngrok http 3737      # or:  tailscale serve 3737
+```
+Share a story link via the **Invite Writers** button (it carries `?story=<id>`).
 
 ---
 
 ## Architecture
 
 ```
-index.html
-├── Story Editor            textarea + formatting helpers
-├── Lexicon Panel           card grid with type filters + search
-│   └── Detail Drawer       entry editor with relationship pills
-├── Relationship Graph      D3 v7 force simulation, draggable nodes
-└── Story Flow              chronological segment timeline
+index.html  (single-page front-end)
+├── The Library          workspace → story switcher (server-backed, auto-save)
+├── Story Editor         textarea + formatting helpers
+├── Lexicon Panel        card grid with type filters + search
+│   └── Detail Drawer    entry editor with relationship pills
+├── Relationship Graph   D3 v7 force simulation, draggable nodes, layer toggles
+├── Story Flow           chronological segment timeline
+└── Export               jsPDF + docx → manuscript + worldbook appendix
 
-server/server.js  (Node.js + Express + ws)
-├── GET  /api/health        ping
-├── POST /api/scan          Ollama proxy → returns entity JSON
-├── GET  /api/session/:id   load persisted session state
-├── PUT  /api/session/:id   save session state
-└── WS   /                  real-time hub
-    ├── join                peer registers, receives init state
-    ├── text_update         broadcast story text changes
-    ├── lexicon_sync        broadcast lexicon updates
-    ├── cursor              broadcast cursor position
-    └── peer_joined/left    presence events
+server.js  (Node.js + Express + ws)
+├── GET    /api/health           ping
+├── GET    /api/workspaces       list workspaces with story summaries
+├── POST   /api/workspaces       create        PATCH/DELETE /api/workspaces/:id
+├── GET    /api/stories/:id      load full story
+├── POST   /api/stories          create        PATCH/DELETE /api/stories/:id
+├── POST   /api/scan             Ollama proxy → returns entity JSON
+└── WS     /                     live rooms keyed by storyId
+    ├── join                     peer registers, receives peer list
+    ├── text_update              broadcast + persist story text
+    ├── lexicon_sync             broadcast + persist lexicon
+    ├── cursor                   broadcast cursor position
+    └── peer_joined/left         presence events
+
+data/store.json  ← persisted library (atomic writes; git-ignored)
 ```
-
----
-
-## LLM Prompt
-
-The scan sends this to Ollama:
-
-```
-You are a literary analysis assistant. Analyze the following story text and extract named entities.
-
-Return ONLY a JSON array. Each object has:
-- "name": string
-- "type": "character" | "place" | "artifact" | "event" | "concept"
-- "description": 1-2 sentences from context
-- "traits": string[] (2-4 adjectives)
-- "mentions": number
-```
-
-Works well with: `llama3.2`, `mistral`, `phi3`, `qwen2.5`, `gemma2`
 
 ---
 
 ## Roadmap / Extension Ideas
 
 - **CRDT text sync** (Yjs or Automerge) for true conflict-free co-editing
-- **Voice-to-text** dictation in the editor
+- **Per-user accounts** to move beyond one-library-per-server
+- **EPUB export** alongside PDF/Word
 - **Semantic similarity** clustering in the lexicon (embeddings via Ollama)
-- **Timeline view** as an alternative to the flow panel
-- **Export to PDF / EPUB** with the lexicon as appendices
 - **Image generation** per lexicon entry (via local Stable Diffusion)
 - **Markdown rendering** toggle for the editor
 

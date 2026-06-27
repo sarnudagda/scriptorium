@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Scriptorium — Collaborative World Builder</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+  <script src="https://unpkg.com/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script src="https://unpkg.com/docx@8.5.0/build/index.umd.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,700;1,400&family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&display=swap" rel="stylesheet">
   <style>
@@ -602,11 +604,170 @@
     #toast.success { border-color: #4caf50; color: #a5d6a7; }
     #toast.warn { border-color: var(--amber); color: var(--amber-lt); }
 
+    /* ===== LIBRARY SIDEBAR ===== */
+    #sidebar-toggle {
+      background: none; border: none; cursor: pointer;
+      color: var(--amber); font-size: 1.25rem; line-height: 1;
+      padding: 4px 8px; border-radius: 7px; transition: background 0.15s;
+      flex-shrink: 0;
+    }
+    #sidebar-toggle:hover { background: var(--amber-pale); }
+    #library {
+      position: fixed; top: 56px; left: 0; bottom: 0;
+      width: 270px; z-index: 90;
+      background: linear-gradient(180deg, var(--vellum-hi), var(--deep-navy));
+      border-right: 1px solid var(--aged);
+      box-shadow: 4px 0 20px rgba(74,56,28,0.08);
+      display: flex; flex-direction: column;
+      transform: translateX(-100%);
+      transition: transform 0.28s cubic-bezier(0.4,0,0.2,1);
+    }
+    #library.open { transform: translateX(0); }
+    body.library-open #workspace { left: 270px; }
+    #workspace { transition: left 0.28s cubic-bezier(0.4,0,0.2,1); }
+    .library-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 14px 16px 10px;
+      border-bottom: 1px solid var(--aged);
+    }
+    .library-title {
+      font-family: var(--font-display); font-size: 1.15rem;
+      color: var(--amber); letter-spacing: 0.04em;
+    }
+    .lib-newws {
+      background: none; border: 1px solid var(--aged); border-radius: 8px;
+      color: var(--mist); font-family: var(--font-label); font-size: 0.82rem;
+      padding: 3px 9px; cursor: pointer; transition: all 0.15s; white-space: nowrap;
+    }
+    .lib-newws:hover { border-color: var(--amber); color: var(--amber); background: var(--amber-pale); }
+    .library-body { flex: 1; overflow-y: auto; padding: 8px; }
+    .lib-ws { margin-bottom: 6px; }
+    .lib-ws-head {
+      display: flex; align-items: center; gap: 6px;
+      padding: 7px 8px; border-radius: 8px;
+      cursor: default;
+    }
+    .lib-ws-head:hover { background: rgba(74,56,28,0.05); }
+    .lib-ws-name {
+      flex: 1; font-family: var(--font-label); font-weight: 600;
+      font-size: 0.96rem; letter-spacing: 0.04em; text-transform: uppercase;
+      color: var(--mist); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .lib-ws-actions { display: flex; gap: 2px; opacity: 0; transition: opacity 0.15s; }
+    .lib-ws-head:hover .lib-ws-actions { opacity: 1; }
+    .lib-act {
+      background: none; border: none; color: var(--slate); cursor: pointer;
+      font-size: 0.82rem; padding: 1px 5px; border-radius: 5px; transition: all 0.12s;
+    }
+    .lib-act:hover { color: var(--amber); background: var(--amber-pale); }
+    .lib-stories { display: flex; flex-direction: column; gap: 1px; padding: 0 2px 4px; }
+    .lib-story {
+      display: flex; align-items: center; gap: 8px;
+      padding: 6px 10px 6px 22px; border-radius: 7px;
+      font-family: var(--font-body); font-size: 0.94rem; color: var(--vellum);
+      cursor: pointer; transition: all 0.13s; position: relative;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .lib-story::before {
+      content: '📖'; position: absolute; left: 4px; font-size: 0.7rem; opacity: 0.5;
+    }
+    .lib-story:hover { background: rgba(74,56,28,0.06); }
+    .lib-story.active { background: var(--amber-pale); color: var(--amber); box-shadow: inset 2px 0 0 var(--amber); }
+    .lib-story-del {
+      margin-left: auto; opacity: 0; background: none; border: none;
+      color: var(--slate); cursor: pointer; font-size: 0.78rem; transition: all 0.12s;
+    }
+    .lib-story:hover .lib-story-del { opacity: 1; }
+    .lib-story-del:hover { color: var(--crimson); }
+    .lib-empty { padding: 6px 10px 6px 22px; font-size: 0.85rem; font-style: italic; color: var(--slate); }
+    .lib-act.danger:hover { color: var(--crimson); background: rgba(156,59,46,0.12); }
+
+    /* Trash */
+    .lib-trash { margin-top: 10px; border-top: 1px solid var(--aged); padding-top: 6px; }
+    .lib-trash-head {
+      display: flex; align-items: center; gap: 7px;
+      padding: 6px 9px; border-radius: 8px; cursor: pointer;
+      font-family: var(--font-label); font-size: 0.9rem; letter-spacing: 0.03em;
+      color: var(--slate); transition: all 0.13s;
+    }
+    .lib-trash-head:hover { background: rgba(74,56,28,0.05); color: var(--mist); }
+    .lib-trash-count {
+      background: var(--aged); color: var(--ink); border-radius: 10px;
+      font-size: 0.72rem; padding: 0 7px; line-height: 1.5;
+    }
+    .lib-trash-caret { margin-left: auto; font-size: 0.7rem; opacity: 0.7; }
+    .lib-trash-body { display: flex; flex-direction: column; gap: 1px; padding: 3px 2px 4px; }
+    .lib-trash-item {
+      display: flex; align-items: center; gap: 6px;
+      padding: 5px 8px 5px 14px; border-radius: 7px;
+      font-size: 0.9rem; color: var(--mist);
+    }
+    .lib-trash-item:hover { background: rgba(74,56,28,0.05); }
+    .lib-trash-item:hover .lib-act { opacity: 1; }
+    .lib-trash-item .lib-act { opacity: 0.55; }
+    .lib-trash-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* ===== SAVE INDICATOR ===== */
+    .save-status {
+      font-family: var(--font-label); font-size: 0.82rem;
+      color: var(--slate); letter-spacing: 0.03em;
+      display: flex; align-items: center; gap: 5px; white-space: nowrap;
+    }
+    .save-status::before {
+      content: ''; width: 6px; height: 6px; border-radius: 50%;
+      background: var(--sage); transition: background 0.2s;
+    }
+    .save-status.saving::before { background: var(--amber); animation: pulse 1s infinite; }
+    .save-status.saving { color: var(--amber-lt); }
+
+    /* ===== EXPORT MENU ===== */
+    .menu-wrap { position: relative; }
+    .menu-pop {
+      position: absolute; top: calc(100% + 6px); right: 0;
+      background: var(--vellum-hi); border: 1px solid var(--aged);
+      border-radius: 10px; box-shadow: var(--soft-shadow);
+      padding: 6px; min-width: 168px; z-index: 300;
+      display: none; flex-direction: column; gap: 2px;
+    }
+    .menu-pop.open { display: flex; }
+    .menu-item {
+      background: none; border: none; text-align: left; cursor: pointer;
+      font-family: var(--font-body); font-size: 0.95rem; color: var(--vellum);
+      padding: 8px 12px; border-radius: 7px; transition: all 0.13s;
+      display: flex; align-items: center; gap: 10px;
+    }
+    .menu-item:hover { background: var(--amber-pale); color: var(--amber); }
+    .menu-item small { color: var(--slate); font-size: 0.75rem; margin-left: auto; }
+
+    /* ===== GRAPH LAYER LEGEND ===== */
+    .graph-layers {
+      position: absolute; left: 12px; bottom: 12px; z-index: 5;
+      display: flex; flex-wrap: wrap; gap: 5px;
+      background: rgba(253,248,236,0.82); backdrop-filter: blur(2px);
+      border: 1px solid var(--aged); border-radius: 10px; padding: 7px 8px;
+      max-width: calc(100% - 24px);
+    }
+    .layer-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-family: var(--font-label); font-size: 0.8rem; letter-spacing: 0.02em;
+      color: var(--mist); cursor: pointer; user-select: none;
+      padding: 2px 8px; border-radius: 12px; border: 1px solid transparent;
+      transition: all 0.13s;
+    }
+    .layer-chip:hover { border-color: var(--aged); }
+    .layer-chip .layer-dot {
+      width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0;
+      transition: opacity 0.15s, transform 0.15s;
+    }
+    .layer-chip.off { color: var(--slate); opacity: 0.55; }
+    .layer-chip.off .layer-dot { opacity: 0.25; transform: scale(0.8); }
+
     /* responsive */
     @media (max-width: 768px) {
       #workspace.layout-quad { grid-template-columns: 1fr; grid-template-rows: auto auto auto auto; }
       #workspace.layout-writer-main { grid-template-columns: 1fr; }
       #workspace.layout-trio { grid-template-columns: 1fr; }
+      body.library-open #workspace { left: 0; }
     }
   </style>
 </head>
@@ -614,15 +775,18 @@
 
 <!-- ===== TOP BAR ===== -->
 <header id="topbar">
-  <div class="topbar-brand">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-      <path d="M12 2L2 7l10 5 10-5-10-5z"/>
-      <path d="M2 17l10 5 10-5"/>
-      <path d="M2 12l10 5 10-5"/>
-    </svg>
-    Scriptorium
+  <div style="display:flex;align-items:center;gap:8px">
+    <button id="sidebar-toggle" onclick="toggleSidebar()" title="Toggle the Library">☰</button>
+    <div class="topbar-brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+        <path d="M2 17l10 5 10-5"/>
+        <path d="M2 12l10 5 10-5"/>
+      </svg>
+      Scriptorium
+    </div>
   </div>
-  <input class="story-title-input" id="story-title" placeholder="Untitled Story…" value="The Amber Chronicle" />
+  <input class="story-title-input" id="story-title" placeholder="Untitled Story…" oninput="onTitleInput(this.value)" />
   <div class="topbar-controls">
     <!-- Layout picker -->
     <div class="layout-picker">
@@ -650,11 +814,28 @@
       <div class="status-dot" id="conn-dot"></div>
       <span id="conn-label">Offline</span>
     </div>
+    <span class="save-status" id="save-status" title="Saved to this server">Saved</span>
     <button class="btn" onclick="openInviteModal()">⊕ Invite Writers</button>
     <button class="btn primary" onclick="triggerScan()">⟳ Scan Story</button>
-    <button class="btn" onclick="exportLexicon()">↓ Export</button>
+    <div class="menu-wrap">
+      <button class="btn" onclick="toggleExportMenu(event)">↓ Export ▾</button>
+      <div class="menu-pop" id="export-menu">
+        <button class="menu-item" onclick="exportPDF()">Export as PDF <small>.pdf</small></button>
+        <button class="menu-item" onclick="exportWord()">Export as Word <small>.docx</small></button>
+        <button class="menu-item" onclick="exportJSON()">Export data <small>.json</small></button>
+      </div>
+    </div>
   </div>
 </header>
+
+<!-- ===== LIBRARY SIDEBAR ===== -->
+<aside id="library">
+  <div class="library-head">
+    <span class="library-title">The Library</span>
+    <button class="lib-newws" onclick="createWorkspace()">+ Workspace</button>
+  </div>
+  <div class="library-body" id="library-body"></div>
+</aside>
 
 <!-- ===== WORKSPACE ===== -->
 <main id="workspace" class="layout-quad">
@@ -724,6 +905,7 @@
     </div>
     <div class="panel-body">
       <svg id="graph-svg"></svg>
+      <div class="graph-layers" id="graph-layers"></div>
     </div>
   </div>
 
@@ -779,72 +961,291 @@
 // ================================================================
 // STATE
 // ================================================================
+const ALL_TYPES = ['character','place','artifact','event','concept'];
+const TYPE_COLOR = { character:'#3f6597', place:'#4a8a57', artifact:'#985a9c', event:'#b23a48', concept:'#a9772a' };
+
 const STATE = {
-  lexicon: [],          // {id, name, type, description, traits, relations, appearances, mentions}
-  segments: [],         // story flow segments
-  authors: [],          // connected writers
+  workspaces: [],            // [{id,name,stories:[{id,title,updatedAt}]}]
+  trash: { workspaces: [], stories: [] },
+  activeWorkspaceId: null,
+  activeStoryId: null,
+  lexicon: [],               // active story's working copy
+  segments: [],              // active story's working copy
+  authors: [],               // connected writers (presence)
   typeFilter: 'all',
   searchQuery: '',
   graphLabels: true,
+  graphLayers: new Set(ALL_TYPES),
   currentLexEntry: null,
   ws: null,
-  sessionId: null,
   authorName: 'The Chronicler',
   authorColor: '#c8762a',
-  ollamaUrl: 'http://localhost:11434',
   scanning: false,
 };
+
+// ── Server transport (same-origin; falls back to localhost only under file://) ──
+const API_BASE = location.protocol === 'file:' ? 'http://localhost:3737' : '';
+function wsUrl() {
+  if (location.protocol === 'file:') return 'ws://localhost:3737';
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${proto}://${location.host}`;
+}
+async function apiGet(p)            { const r = await fetch(API_BASE + p); if (!r.ok) throw new Error(`${p} ${r.status}`); return r.json(); }
+async function apiSend(method,p,b)  { const r = await fetch(API_BASE + p, { method, headers:{'Content-Type':'application/json'}, body: b ? JSON.stringify(b) : undefined }); if (!r.ok) throw new Error(`${p} ${r.status}`); return r.json(); }
+
+const esc = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 
 // ================================================================
 // INIT
 // ================================================================
-document.addEventListener('DOMContentLoaded', () => {
-  STATE.sessionId = 'sb-' + Math.random().toString(36).slice(2, 10);
-  document.getElementById('session-link').value =
-    `https://getgruve.online/index.html?session=${STATE.sessionId}`;
-
-  loadDemoData();
-  renderLexicon();
-  renderGraph();
-  renderFlow();
-  renderWritersList();
-  tryConnectWebSocket();
-
+document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('story-editor').addEventListener('input', onEditorInput);
+  document.addEventListener('click', e => { if (!e.target.closest('.menu-wrap')) closeExportMenu(); });
+
+  // restore sidebar open-state (default open)
+  if (localStorage.getItem('scriptorium.sidebar') !== '0') {
+    document.body.classList.add('library-open');
+    document.getElementById('library').classList.add('open');
+  }
+
+  renderGraphLayers();
+  await loadLibrary();
 });
 
 // ================================================================
-// DEMO DATA — populates on first load so the UI doesn't feel empty
+// LIBRARY (workspaces → stories)
 // ================================================================
-function loadDemoData() {
-  const editor = document.getElementById('story-editor');
-  editor.value = `Chapter I — The Amber Gate
+async function loadLibrary() {
+  try {
+    const [data, trash] = await Promise.all([apiGet('/api/workspaces'), apiGet('/api/trash')]);
+    STATE.workspaces = data.workspaces || [];
+    STATE.trash = trash || { workspaces: [], stories: [] };
+  } catch (err) {
+    showToast('Cannot reach the server — start it with “npm start”.', 'warn');
+    return;
+  }
+  renderSidebar();
 
-Elenara Dawnmantle pulled her cloak tighter as the Thornmere fog rolled in from the eastern fen. Three days she had ridden from Caldervast, and still the Amber Gate eluded her. The Codex of Sigils, wrapped in oilskin across her saddlebag, felt heavier with every mile.
+  const params = new URLSearchParams(location.search);
+  const target = findStory(params.get('story'))
+              || findStory(localStorage.getItem('scriptorium.activeStory'))
+              || firstStory();
+  if (target) await openStory(target.id);
+  else renderActiveStory(null);
+}
 
-"We follow the river," said Ossian, her guide — a half-blind tracker who claimed to have crossed the Thornmere seven times and survived six of them. He would not speak of the seventh.
+function findStory(id) {
+  if (!id) return null;
+  for (const w of STATE.workspaces) { const s = (w.stories||[]).find(x => x.id === id); if (s) return s; }
+  return null;
+}
+function firstStory() {
+  for (const w of STATE.workspaces) if ((w.stories||[]).length) return w.stories[0];
+  return null;
+}
 
-Above them, the Twin Moons were already rising, casting Vaelthorn shadows across the sodden earth. Somewhere in that darkness, the Pale Conclave waited.`;
+let trashOpen = false;
+function renderSidebar() {
+  const body = document.getElementById('library-body');
+  const wsHtml = STATE.workspaces.length ? STATE.workspaces.map(w => `
+    <div class="lib-ws">
+      <div class="lib-ws-head">
+        <span class="lib-ws-name" title="${esc(w.name)}">${esc(w.name)}</span>
+        <div class="lib-ws-actions">
+          <button class="lib-act" title="New story" onclick="createStory('${w.id}')">＋</button>
+          <button class="lib-act" title="Rename workspace" onclick="renameWorkspace('${w.id}')">✎</button>
+          <button class="lib-act" title="Move workspace to Trash" onclick="deleteWorkspace('${w.id}')">🗑</button>
+        </div>
+      </div>
+      <div class="lib-stories">
+        ${(w.stories||[]).length ? w.stories.map(s => `
+          <div class="lib-story ${s.id===STATE.activeStoryId?'active':''}" onclick="openStory('${s.id}')" title="${esc(s.title)}">
+            <span style="flex:1;overflow:hidden;text-overflow:ellipsis">${esc(s.title) || 'Untitled'}</span>
+            <button class="lib-story-del" title="Move story to Trash" onclick="deleteStory('${s.id}', event)">✕</button>
+          </div>`).join('') : `<div class="lib-empty">No stories yet</div>`}
+      </div>
+    </div>`).join('') : `<div class="lib-empty">No workspaces yet — add one above.</div>`;
 
-  STATE.lexicon = [
-    { id:'lex-1', name:'Elenara Dawnmantle', type:'character', description:'The protagonist. A scholar-knight dispatched by the High Archive to retrieve the Codex of Sigils from the Thornmere.', traits:['Determined','Scholarly','Wary of magic'], relations:[{id:'lex-2',label:'employs'},{id:'lex-5',label:'seeks'}], appearances:[1,2], mentions:8 },
-    { id:'lex-2', name:'Ossian', type:'character', description:'A half-blind tracker and guide, taciturn but unnervingly competent. His seventh crossing of the Thornmere is a source of quiet dread.', traits:['Cryptic','Skilled','Scarred'], relations:[{id:'lex-1',label:'guides'},{id:'lex-3',label:'knows'}], appearances:[1], mentions:4 },
-    { id:'lex-3', name:'Thornmere', type:'place', description:'A vast, fog-choked fenland east of Caldervast. Legends hold it as a liminal space where the living world bleeds into something older.', traits:['Treacherous','Fog-bound','Haunted'], relations:[{id:'lex-4',label:'contains'},{id:'lex-6',label:'borders'}], appearances:[1], mentions:5 },
-    { id:'lex-4', name:'Amber Gate', type:'place', description:'A ruined archway somewhere deep in the Thornmere. Said to mark the threshold between the mortal realm and the Pale Conclave\'s domain.', traits:['Ancient','Liminal','Sought'], relations:[{id:'lex-3',label:'within'},{id:'lex-7',label:'guarded by'}], appearances:[1], mentions:3 },
-    { id:'lex-5', name:'Codex of Sigils', type:'artifact', description:'A grimoire of binding signs, wrapped in oilskin, whose contents are classified by the High Archive. The object of Elenara\'s quest.', traits:['Dangerous','Ancient','Sought'], relations:[{id:'lex-1',label:'carried by'}], appearances:[1], mentions:3 },
-    { id:'lex-6', name:'Caldervast', type:'place', description:'The city from which Elenara departed — seat of the High Archive and center of scholarly authority in the realm.', traits:['Powerful','Distant','Institutional'], relations:[{id:'lex-1',label:'origin of'}], appearances:[1], mentions:2 },
-    { id:'lex-7', name:'Pale Conclave', type:'concept', description:'A secretive organization that dwells beyond the Amber Gate. Their motives and nature are unknown, but they are clearly aware of Elenara\'s approach.', traits:['Mysterious','Threatening','Ancient'], relations:[{id:'lex-4',label:'controls'},{id:'lex-1',label:'watching'}], appearances:[1], mentions:2 },
-    { id:'lex-8', name:'Twin Moons Rising', type:'event', description:'The nightly event when both moons appear simultaneously — said to be an omen of great consequence in Thornmere folklore.', traits:['Ominous','Recurring','Symbolic'], relations:[{id:'lex-3',label:'occurs over'}], appearances:[1], mentions:1 },
-  ];
+  const t = STATE.trash || { workspaces: [], stories: [] };
+  const trashCount = t.workspaces.length + t.stories.length;
+  let trashHtml = '';
+  if (trashCount) {
+    trashHtml = `
+    <div class="lib-trash">
+      <div class="lib-trash-head" onclick="toggleTrash()">
+        <span>🗑 Trash</span><span class="lib-trash-count">${trashCount}</span>
+        <span class="lib-trash-caret">${trashOpen ? '▾' : '▸'}</span>
+      </div>
+      ${trashOpen ? `<div class="lib-trash-body">
+        ${t.workspaces.map(w => `
+          <div class="lib-trash-item" title="Workspace · ${esc(w.name)}">
+            <span class="lib-trash-name">📁 ${esc(w.name)}</span>
+            <button class="lib-act" title="Restore workspace" onclick="restoreWorkspace('${w.id}')">⤺</button>
+            <button class="lib-act danger" title="Delete forever" onclick="purgeWorkspace('${w.id}')">✕</button>
+          </div>`).join('')}
+        ${t.stories.map(s => `
+          <div class="lib-trash-item" title="${esc(s.title)} · ${esc(s.workspaceName)}">
+            <span class="lib-trash-name">📖 ${esc(s.title)}</span>
+            <button class="lib-act" title="Restore story" onclick="restoreStory('${s.id}')">⤺</button>
+            <button class="lib-act danger" title="Delete forever" onclick="purgeStory('${s.id}')">✕</button>
+          </div>`).join('')}
+      </div>` : ''}
+    </div>`;
+  }
+  body.innerHTML = wsHtml + trashHtml;
+}
+function toggleTrash() { trashOpen = !trashOpen; renderSidebar(); }
+async function refreshTrash() { try { STATE.trash = await apiGet('/api/trash'); } catch {} }
 
-  STATE.segments = [
-    { id:'seg-1', title:'Chapter I — The Amber Gate', author:'The Chronicler', color:'#c8762a', timestamp:'Today, 09:14', excerpt:'Elenara Dawnmantle pulled her cloak tighter as the Thornmere fog rolled in from the eastern fen…', tags:['lex-1','lex-2','lex-3','lex-4'], active: true },
-    { id:'seg-2', title:'Chapter II — coming soon', author:'', color:'#3f6597', timestamp:'', excerpt:'', tags:[], active: false },
-  ];
+function toggleSidebar() {
+  const open = document.body.classList.toggle('library-open');
+  document.getElementById('library').classList.toggle('open', open);
+  localStorage.setItem('scriptorium.sidebar', open ? '1' : '0');
+  setTimeout(renderGraph, 300);
+}
 
-  STATE.authors = [
-    { name:'The Chronicler', color:'#c8762a', role:'Host · Author', status:'Active now', self: true },
-  ];
+// ── Open / switch story ──
+async function openStory(id) {
+  if (id === STATE.activeStoryId) return;
+  await flushSave();
+  let s;
+  try { s = await apiGet('/api/stories/' + id); }
+  catch { showToast('Could not load that story', 'warn'); return; }
+
+  STATE.activeStoryId   = s.id;
+  STATE.activeWorkspaceId = s.workspaceId;
+  STATE.lexicon  = s.lexicon  || [];
+  STATE.segments = s.segments || [];
+  localStorage.setItem('scriptorium.activeStory', s.id);
+
+  document.getElementById('story-title').value  = s.title || '';
+  document.getElementById('story-editor').value = s.text  || '';
+  closeDrawer();
+  STATE.authors = [{ name: STATE.authorName, color: STATE.authorColor, role: 'Host · Author', status: 'Active now', self: true }];
+
+  renderLexicon(); renderGraph(); renderFlow(); renderWritersList(); renderSidebar();
+  updateSessionLink();
+  setSaved();
+  connectWs();
+}
+
+function renderActiveStory(_) {
+  document.getElementById('story-title').value = '';
+  document.getElementById('story-editor').value = '';
+  STATE.lexicon = []; STATE.segments = [];
+  renderLexicon(); renderGraph(); renderFlow();
+  setSaved();
+}
+
+// ── Workspace CRUD ──
+async function createWorkspace() {
+  const name = prompt('Name your new workspace:', 'New Workspace');
+  if (name === null) return;
+  const ws = await apiSend('POST', '/api/workspaces', { name: name || 'Untitled Workspace' });
+  STATE.workspaces.push(ws);
+  renderSidebar();
+  showToast('Workspace created', 'success');
+}
+async function renameWorkspace(id) {
+  const ws = STATE.workspaces.find(w => w.id === id); if (!ws) return;
+  const name = prompt('Rename workspace:', ws.name);
+  if (!name) return;
+  await apiSend('PATCH', '/api/workspaces/' + id, { name });
+  ws.name = name; renderSidebar();
+}
+async function deleteWorkspace(id) {
+  const ws = STATE.workspaces.find(w => w.id === id); if (!ws) return;
+  await apiSend('DELETE', '/api/workspaces/' + id);           // soft delete
+  const hadActive = (ws.stories||[]).some(s => s.id === STATE.activeStoryId);
+  STATE.workspaces = STATE.workspaces.filter(w => w.id !== id);
+  await refreshTrash();
+  if (hadActive) { STATE.activeStoryId = null; const t = firstStory(); t ? await openStory(t.id) : renderActiveStory(null); }
+  renderSidebar();
+  showToast(`“${ws.name}” moved to Trash`, 'warn');
+}
+
+// ── Story CRUD ──
+async function createStory(workspaceId) {
+  const title = prompt('Title of the new story:', 'Untitled Story');
+  if (title === null) return;
+  const s = await apiSend('POST', '/api/stories', { workspaceId, title: title || 'Untitled Story' });
+  const ws = STATE.workspaces.find(w => w.id === workspaceId);
+  if (ws) { ws.stories = ws.stories || []; ws.stories.push({ id: s.id, title: s.title, updatedAt: s.updatedAt }); }
+  renderSidebar();
+  await openStory(s.id);
+  showToast('Story created', 'success');
+}
+async function deleteStory(id, ev) {
+  ev?.stopPropagation();
+  const story = findStory(id); if (!story) return;
+  const title = story.title;
+  await apiSend('DELETE', '/api/stories/' + id);             // soft delete
+  STATE.workspaces.forEach(w => { w.stories = (w.stories||[]).filter(s => s.id !== id); });
+  await refreshTrash();
+  if (STATE.activeStoryId === id) { STATE.activeStoryId = null; const t = firstStory(); t ? await openStory(t.id) : renderActiveStory(null); }
+  renderSidebar();
+  showToast(`“${title}” moved to Trash`, 'warn');
+}
+
+// ── Restore / permanently delete from Trash ──
+async function restoreWorkspace(id) {
+  await apiSend('POST', '/api/workspaces/' + id + '/restore');
+  await loadLibrary();
+  showToast('Workspace restored', 'success');
+}
+async function restoreStory(id) {
+  await apiSend('POST', '/api/stories/' + id + '/restore');
+  await loadLibrary();
+  showToast('Story restored', 'success');
+}
+async function purgeWorkspace(id) {
+  if (!confirm('Permanently delete this workspace and its stories? This cannot be undone.')) return;
+  await apiSend('DELETE', '/api/workspaces/' + id + '?purge=true');
+  await refreshTrash(); renderSidebar();
+  showToast('Workspace permanently deleted', 'warn');
+}
+async function purgeStory(id) {
+  if (!confirm('Permanently delete this story? This cannot be undone.')) return;
+  await apiSend('DELETE', '/api/stories/' + id + '?purge=true');
+  await refreshTrash(); renderSidebar();
+  showToast('Story permanently deleted', 'warn');
+}
+
+// ================================================================
+// SAVE (debounced PATCH to the server)
+// ================================================================
+let saveTimer = null;
+function setSaving()  { const el = document.getElementById('save-status'); el.textContent = 'Saving…'; el.className = 'save-status saving'; }
+function setSaved()   { const el = document.getElementById('save-status'); el.textContent = 'Saved';   el.className = 'save-status'; }
+function setSaveError(){ const el = document.getElementById('save-status'); el.textContent = 'Save failed'; el.className = 'save-status'; }
+
+function scheduleSave() {
+  if (!STATE.activeStoryId) return;
+  setSaving();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flushSave, 800);
+}
+async function flushSave() {
+  clearTimeout(saveTimer); saveTimer = null;
+  if (!STATE.activeStoryId) return;
+  const title = document.getElementById('story-title').value;
+  try {
+    await apiSend('PATCH', '/api/stories/' + STATE.activeStoryId, {
+      title,
+      text: document.getElementById('story-editor').value,
+      lexicon: STATE.lexicon,
+      segments: STATE.segments,
+    });
+    const sum = findStory(STATE.activeStoryId);
+    if (sum && sum.title !== title) { sum.title = title; renderSidebar(); }
+    setSaved();
+  } catch (err) { setSaveError(); }
+}
+
+function onTitleInput(val) {
+  const sum = findStory(STATE.activeStoryId);
+  if (sum) { sum.title = val; renderSidebar(); }
+  scheduleSave();
 }
 
 // ================================================================
@@ -966,7 +1367,7 @@ function closeDrawer() {
 
 function updateEntryDesc(id, val) {
   const e = STATE.lexicon.find(x => x.id === id);
-  if (e) { e.description = val; renderLexicon(); }
+  if (e) { e.description = val; renderLexicon(); broadcastLexicon(); scheduleSave(); }
 }
 
 // ================================================================
@@ -991,18 +1392,20 @@ function renderGraph() {
   graphSvg.call(zoom);
   graphG = graphSvg.append('g');
 
-  const nodes = STATE.lexicon.map(e => ({ id: e.id, name: e.name, type: e.type }));
+  const typeColor = TYPE_COLOR;
+
+  // Only show entities whose layer is enabled, and links whose endpoints are both visible.
+  const visible = STATE.lexicon.filter(e => STATE.graphLayers.has(e.type));
+  const visibleIds = new Set(visible.map(e => e.id));
+  const nodes = visible.map(e => ({ id: e.id, name: e.name, type: e.type }));
   const links = [];
-  STATE.lexicon.forEach(e => {
+  visible.forEach(e => {
     (e.relations || []).forEach(r => {
-      if (STATE.lexicon.find(x => x.id === r.id))
-        links.push({ source: e.id, target: r.id, label: r.label });
+      if (visibleIds.has(r.id)) links.push({ source: e.id, target: r.id, label: r.label });
     });
   });
 
   if (nodes.length === 0) return;
-
-  const typeColor = { character:'#3f6597', place:'#4a8a57', artifact:'#985a9c', event:'#b23a48', concept:'#a9772a' };
 
   simulation = d3.forceSimulation(nodes)
     .force('link', d3.forceLink(links).id(d => d.id).distance(90))
@@ -1043,6 +1446,20 @@ function toggleGraphLabels() {
 
 function resetGraph() {
   if (simulation) { simulation.alpha(1).restart(); }
+}
+
+// ── Graph layers (toggle entity types on/off) ──
+function renderGraphLayers() {
+  const el = document.getElementById('graph-layers');
+  el.innerHTML = ALL_TYPES.map(t => `
+    <span class="layer-chip ${STATE.graphLayers.has(t) ? '' : 'off'}" onclick="toggleLayer('${t}')" title="Toggle ${TYPE_LABELS[t]} layer">
+      <span class="layer-dot" style="background:${TYPE_COLOR[t]}"></span>${TYPE_LABELS[t]}s
+    </span>`).join('');
+}
+function toggleLayer(t) {
+  STATE.graphLayers.has(t) ? STATE.graphLayers.delete(t) : STATE.graphLayers.add(t);
+  renderGraphLayers();
+  renderGraph();
 }
 
 // ================================================================
@@ -1093,6 +1510,7 @@ function addFlowSegment() {
     color: STATE.authorColor, timestamp: 'Just now', excerpt: '', tags: [], active: false
   });
   renderFlow();
+  scheduleSave();
 }
 
 // ================================================================
@@ -1101,7 +1519,8 @@ function addFlowSegment() {
 let scanDebounce = null;
 function onEditorInput() {
   clearTimeout(scanDebounce);
-  scanDebounce = setTimeout(() => broadcastText(), 2000);
+  scanDebounce = setTimeout(() => broadcastText(), 1500);
+  scheduleSave();
 }
 
 async function triggerScan() {
@@ -1114,9 +1533,9 @@ async function triggerScan() {
   updateScanProgress(10);
 
   try {
-    await scanWithOllama(text);
+    await scanViaServer(text);
   } catch(err) {
-    console.warn('Ollama unavailable, using fallback NER:', err.message);
+    console.warn('Server scan unavailable, using fallback NER:', err.message);
     await scanFallback(text);
   }
 
@@ -1127,41 +1546,25 @@ async function triggerScan() {
   renderLexicon();
   renderGraph();
   renderFlow();
+  broadcastLexicon();
+  scheduleSave();
   showToast(`Lexicon updated — ${STATE.lexicon.length} entries`, 'success');
 }
 
-async function scanWithOllama(text) {
-  const prompt = `You are a literary analysis assistant. Analyze the following story text and extract entities into a JSON array.
-
-For each entity found, produce an object with these fields:
-- "name": string (entity name)
-- "type": one of "character" | "place" | "artifact" | "event" | "concept"
-- "description": 1-2 sentence description based on context
-- "traits": array of 2-4 adjective strings
-- "mentions": approximate count of how many times this entity appears
-
-Return ONLY a raw JSON array, no markdown, no explanation. Example format:
-[{"name":"Elenara","type":"character","description":"...","traits":["brave"],"mentions":3}]
-
-Story text:
-${text.slice(0, 3000)}`;
-
+// Scan runs through the server's /api/scan proxy, which talks to Ollama.
+// This is what lets it work on a gruve node — the browser need not reach Ollama directly.
+async function scanViaServer(text) {
   updateScanProgress(30);
-
-  const response = await fetch(`${STATE.ollamaUrl}/api/generate`, {
+  const response = await fetch(API_BASE + '/api/scan', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'llama3.2', prompt, stream: false }),
-    signal: AbortSignal.timeout(30000),
+    body: JSON.stringify({ text }),
+    signal: AbortSignal.timeout(50000),
   });
-
   updateScanProgress(70);
-
-  if (!response.ok) throw new Error(`Ollama HTTP ${response.status}`);
+  if (!response.ok) throw new Error(`scan HTTP ${response.status}`);
   const data = await response.json();
-  const rawJson = data.response?.replace(/```json|```/g,'').trim();
-  const entities = JSON.parse(rawJson);
-  mergeEntities(entities);
+  mergeEntities(data.entities || []);
   updateScanProgress(90);
 }
 
@@ -1227,10 +1630,15 @@ function mergeEntities(entities) {
   });
 }
 
+function setConn(label, cls) {
+  document.getElementById('conn-dot').className = 'status-dot' + (cls ? ' ' + cls : '');
+  document.getElementById('conn-label').textContent = label;
+}
+
 function showScanOverlay(visible) {
   document.getElementById('scan-overlay').classList.toggle('visible', visible);
-  document.getElementById('conn-dot').className = 'status-dot' + (visible ? ' scanning' : '');
-  document.getElementById('conn-label').textContent = visible ? 'Scanning…' : 'Offline';
+  if (visible) setConn('Scanning…', 'scanning');
+  else setConn(STATE.ws ? 'Live' : 'Offline', STATE.ws ? 'connected' : '');
 }
 
 function updateScanProgress(pct) {
@@ -1238,30 +1646,33 @@ function updateScanProgress(pct) {
 }
 
 // ================================================================
-// WEBSOCKET COLLABORATION
+// WEBSOCKET COLLABORATION (rooms keyed by storyId)
 // ================================================================
-function tryConnectWebSocket() {
-  // Try local Scriptorium server — will gracefully degrade if not running
+function connectWs() {
+  if (STATE.ws) { try { STATE.ws.close(); } catch {} STATE.ws = null; }
+  if (!STATE.activeStoryId) return;
   try {
-    const ws = new WebSocket('ws://localhost:3737');
+    const ws = new WebSocket(wsUrl());
     ws.onopen = () => {
       STATE.ws = ws;
-      document.getElementById('conn-dot').className = 'status-dot connected';
-      document.getElementById('conn-label').textContent = 'Live';
-      ws.send(JSON.stringify({ type: 'join', session: STATE.sessionId, name: STATE.authorName, color: STATE.authorColor }));
+      setConn('Live', 'connected');
+      ws.send(JSON.stringify({ type: 'join', storyId: STATE.activeStoryId, name: STATE.authorName, color: STATE.authorColor }));
     };
     ws.onmessage = e => handleWsMessage(JSON.parse(e.data));
-    ws.onclose = () => {
-      STATE.ws = null;
-      document.getElementById('conn-dot').className = 'status-dot';
-      document.getElementById('conn-label').textContent = 'Offline';
-    };
+    ws.onclose = () => { if (STATE.ws === ws) { STATE.ws = null; setConn('Offline', ''); } };
     ws.onerror = () => {}; // silent — server not running is expected
   } catch(e) {}
 }
 
 function handleWsMessage(msg) {
   switch(msg.type) {
+    case 'init':
+      (msg.peers || []).forEach(p => {
+        if (!STATE.authors.find(a => a.name === p.name))
+          STATE.authors.push({ name: p.name, color: p.color, role: 'Writer', status: 'Active now', self: false });
+      });
+      renderWritersList();
+      break;
     case 'text_update':
       if (msg.authorName !== STATE.authorName) {
         // Merge remote text (simplified — a real impl would use CRDT/OT)
@@ -1296,6 +1707,18 @@ function broadcastText() {
     const text = document.getElementById('story-editor').value;
     STATE.ws.send(JSON.stringify({ type: 'text_update', text, authorName: STATE.authorName }));
   }
+}
+
+function broadcastLexicon() {
+  if (STATE.ws?.readyState === WebSocket.OPEN)
+    STATE.ws.send(JSON.stringify({ type: 'lexicon_sync', lexicon: STATE.lexicon }));
+}
+
+function updateSessionLink() {
+  const base = location.protocol === 'file:' ? 'https://getgruve.online' : location.origin;
+  const link = STATE.activeStoryId ? `${base}/?story=${STATE.activeStoryId}` : `${base}/`;
+  const el = document.getElementById('session-link');
+  if (el) el.value = link;
 }
 
 function addCollabCursor(name, color) {
@@ -1346,21 +1769,156 @@ function renderWritersList() {
 }
 
 // ================================================================
-// EXPORT
+// EXPORT  (JSON · PDF · Word — manuscript + worldbook appendix)
 // ================================================================
-function exportLexicon() {
+function toggleExportMenu(ev) { ev.stopPropagation(); document.getElementById('export-menu').classList.toggle('open'); }
+function closeExportMenu() { document.getElementById('export-menu')?.classList.remove('open'); }
+
+const safeName = (s) => (s || 'scriptorium').replace(/[^\w\d-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'scriptorium';
+const stripMd  = (s) => s.replace(/\*\*(.+?)\*\*/g, '$1').replace(/_(.+?)_/g, '$1');
+function relText(entry) {
+  return (entry.relations || []).map(r => {
+    const t = STATE.lexicon.find(x => x.id === r.id);
+    return t ? `${r.label} ${t.name}` : null;
+  }).filter(Boolean);
+}
+
+function downloadBlob(blob, filename) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// Shared document model: title + manuscript blocks + worldbook groups.
+function buildExportModel() {
+  const title = document.getElementById('story-title').value || 'Untitled Story';
+  const text  = document.getElementById('story-editor').value || '';
+  const blocks = [];
+  text.split(/\n{2,}/).forEach(chunk => {
+    const line = chunk.trim();
+    if (!line) return;
+    if (/^\*\s*\*\s*\*$/.test(line)) { blocks.push({ kind: 'break' }); return; }
+    if (/^(chapter|part|prologue|epilogue)\b/i.test(line) && line.length < 80)
+      { blocks.push({ kind: 'heading', text: stripMd(line) }); return; }
+    blocks.push({ kind: 'para', text: stripMd(line) });
+  });
+  const groups = ALL_TYPES
+    .map(t => ({ type: t, label: TYPE_LABELS[t], entries: STATE.lexicon.filter(e => e.type === t) }))
+    .filter(g => g.entries.length);
+  return { title, blocks, groups };
+}
+
+function exportJSON() {
+  closeExportMenu();
   const data = {
     story: document.getElementById('story-title').value,
+    text: document.getElementById('story-editor').value,
     exported: new Date().toISOString(),
     lexicon: STATE.lexicon,
     segments: STATE.segments,
   };
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = (document.getElementById('story-title').value || 'scriptorium') + '-lexicon.json';
-  a.click();
-  showToast('Lexicon exported', 'success');
+  downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), safeName(data.story) + '.json');
+  showToast('Data exported', 'success');
+}
+
+function exportPDF() {
+  closeExportMenu();
+  if (!window.jspdf) { showToast('PDF library still loading — try again', 'warn'); return; }
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'pt', format: 'letter' });
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
+  const M = 64, maxW = W - M * 2;
+  let y = M;
+  const model = buildExportModel();
+  const ensure = (need) => { if (y + need > H - M) { doc.addPage(); y = M; } };
+  const writeWrapped = (str, lh, x = M) => {
+    doc.splitTextToSize(str, maxW).forEach(ln => { ensure(lh); doc.text(ln, x, y); y += lh; });
+  };
+
+  // Title page
+  doc.setFont('times', 'bold').setFontSize(30).setTextColor(58, 47, 33);
+  doc.text(model.title, W / 2, H / 2 - 16, { align: 'center', maxWidth: maxW });
+  doc.setFont('times', 'italic').setFontSize(13).setTextColor(140, 116, 78);
+  doc.text('Compiled in the Scriptorium', W / 2, H / 2 + 14, { align: 'center' });
+
+  // Manuscript
+  doc.addPage(); y = M;
+  model.blocks.forEach(b => {
+    if (b.kind === 'break') {
+      ensure(24); doc.setFont('times', 'normal').setFontSize(14).setTextColor(140, 116, 78);
+      doc.text('* * *', W / 2, y + 4, { align: 'center' }); y += 26; return;
+    }
+    if (b.kind === 'heading') {
+      ensure(34); y += 8; doc.setFont('times', 'bold').setFontSize(17).setTextColor(58, 47, 33);
+      writeWrapped(b.text, 21); y += 6; return;
+    }
+    doc.setFont('times', 'normal').setFontSize(12).setTextColor(46, 36, 23);
+    writeWrapped(b.text, 17); y += 8;
+  });
+
+  // Worldbook appendix
+  if (model.groups.length) {
+    doc.addPage(); y = M;
+    doc.setFont('times', 'bold').setFontSize(24).setTextColor(58, 47, 33);
+    doc.text('Worldbook', M, y); y += 14;
+    doc.setDrawColor(203, 184, 146); doc.line(M, y, W - M, y); y += 22;
+    model.groups.forEach(g => {
+      ensure(40); doc.setFont('times', 'bold').setFontSize(15).setTextColor(176, 98, 36);
+      doc.text(g.label + 's', M, y); y += 20;
+      g.entries.forEach(e => {
+        ensure(40);
+        doc.setFont('times', 'bold').setFontSize(13).setTextColor(58, 47, 33); writeWrapped(e.name, 17);
+        if (e.description) { doc.setFont('times', 'normal').setFontSize(11).setTextColor(70, 58, 40); writeWrapped(e.description, 15); }
+        if ((e.traits || []).length) { doc.setFont('times', 'italic').setFontSize(10).setTextColor(140, 116, 78); writeWrapped('Traits: ' + e.traits.join(', '), 14); }
+        const rel = relText(e);
+        if (rel.length) { doc.setFont('times', 'italic').setFontSize(10).setTextColor(140, 116, 78); writeWrapped('Relationships: ' + rel.join('; '), 14); }
+        y += 10;
+      });
+      y += 8;
+    });
+  }
+
+  doc.save(safeName(model.title) + '.pdf');
+  showToast('PDF exported', 'success');
+}
+
+function exportWord() {
+  closeExportMenu();
+  if (!window.docx) { showToast('Word library still loading — try again', 'warn'); return; }
+  const { Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType } = window.docx;
+  const model = buildExportModel();
+  const kids = [];
+
+  kids.push(new Paragraph({ text: model.title, heading: HeadingLevel.TITLE, alignment: AlignmentType.CENTER }));
+  kids.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 480 }, children: [new TextRun({ text: 'Compiled in the Scriptorium', italics: true })] }));
+
+  model.blocks.forEach(b => {
+    if (b.kind === 'break') { kids.push(new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun('* * *')] })); return; }
+    if (b.kind === 'heading') { kids.push(new Paragraph({ text: b.text, heading: HeadingLevel.HEADING_1 })); return; }
+    kids.push(new Paragraph({ spacing: { after: 160 }, children: [new TextRun(b.text)] }));
+  });
+
+  if (model.groups.length) {
+    kids.push(new Paragraph({ text: 'Worldbook', heading: HeadingLevel.TITLE, pageBreakBefore: true }));
+    model.groups.forEach(g => {
+      kids.push(new Paragraph({ text: g.label + 's', heading: HeadingLevel.HEADING_1 }));
+      g.entries.forEach(e => {
+        kids.push(new Paragraph({ text: e.name, heading: HeadingLevel.HEADING_2 }));
+        if (e.description) kids.push(new Paragraph({ children: [new TextRun(e.description)] }));
+        if ((e.traits || []).length) kids.push(new Paragraph({ children: [new TextRun({ text: 'Traits: ', bold: true }), new TextRun(e.traits.join(', '))] }));
+        const rel = relText(e);
+        if (rel.length) kids.push(new Paragraph({ children: [new TextRun({ text: 'Relationships: ', bold: true }), new TextRun(rel.join('; '))] }));
+      });
+    });
+  }
+
+  const doc = new Document({ sections: [{ properties: {}, children: kids }] });
+  Packer.toBlob(doc).then(blob => {
+    downloadBlob(blob, safeName(model.title) + '.docx');
+    showToast('Word document exported', 'success');
+  });
 }
 
 // ================================================================
@@ -1374,6 +1932,7 @@ function formatText(type) {
   const wrapped = type === 'bold' ? `**${selected}**` : `_${selected}_`;
   ta.value = ta.value.slice(0,start) + wrapped + ta.value.slice(end);
   ta.focus(); ta.setSelectionRange(start, start + wrapped.length);
+  scheduleSave(); broadcastText();
 }
 
 function insertSectionBreak() {
@@ -1382,6 +1941,7 @@ function insertSectionBreak() {
   const br = '\n\n* * *\n\n';
   ta.value = ta.value.slice(0, pos) + br + ta.value.slice(pos);
   ta.focus(); ta.setSelectionRange(pos + br.length, pos + br.length);
+  scheduleSave(); broadcastText();
 }
 
 function addEntryManual() {
@@ -1393,6 +1953,8 @@ function addEntryManual() {
   STATE.lexicon.push({ id:'lex-'+Date.now(), name, type, description:'', traits:[], relations:[], appearances:[], mentions:0 });
   renderLexicon();
   renderGraph();
+  broadcastLexicon();
+  scheduleSave();
   showToast(`"${name}" added to lexicon`, 'success');
 }
 
