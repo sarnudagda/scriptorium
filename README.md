@@ -46,25 +46,38 @@ Without it, **Scan Story** still works via the in-browser fallback.
 
 ---
 
-## Running locally vs. on gruve
+## Running locally
 
-The **same build runs both ways** — the front-end derives its API and WebSocket URLs from `window.location`, so there is nothing host-specific to edit.
-
-- **Locally:** `npm start`, open `http://localhost:3737`.
-- **On a gruve node:** run the same server on the node; it serves the front-end and the API/WS on the node's host. Because scanning goes through the server's `/api/scan` proxy, the browser never needs to reach your Ollama directly — the server (running where Ollama is) does.
-
-```
-Browser ──HTTP/WS──► Scriptorium server (local machine or gruve node)
-                          │
-                          ├── data/store.json   (workspaces + stories)
-                          └── /api/scan ──HTTP──► Ollama (localhost:11434)
-```
-
-For remote collaborators on a local server, expose it with a tunnel:
 ```bash
-npx ngrok http 3737      # or:  tailscale serve 3737
+npm install
+npm start        # → http://localhost:3737
 ```
-Share a story link via the **Invite Writers** button (it carries `?story=<id>`).
+
+## Running on gruve
+
+Scriptorium registers with the local gruve agent on startup — no extra configuration needed.
+
+```bash
+npm install
+npm run gruve    # same binary; server announces itself to the agent automatically
+```
+
+Scriptorium then appears in the gruve lobby as **"Scriptorium"**. The agent serves it at `/apps/scriptorium/` and over the tailnet for anyone on your network. Because scanning goes through the server's `/api/scan` proxy, the browser never needs to reach Ollama directly — the server (on the same machine as Ollama) does.
+
+### How the routing works
+
+```
+Browser (via gruve agent)
+  GET  /apps/scriptorium/*                    →  static front-end (index.html)
+  *    /apps/scriptorium/__gruve/server/api/* →  Scriptorium REST API
+  WS   /apps/scriptorium/__gruve/server       →  Scriptorium WebSocket (collaboration)
+
+Scriptorium server (127.0.0.1:3737)
+  ├── data/store.json   (workspaces + stories, atomic writes)
+  └── /api/scan ──► Ollama (localhost:11434)
+```
+
+The client auto-detects a gruve context from `location.pathname` (looks for `/apps/<id>/`) and routes all API and WebSocket traffic through the gruve upstream proxy. No build step, no env vars, no config files to change.
 
 ---
 

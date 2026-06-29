@@ -682,6 +682,42 @@
     .lib-empty { padding: 6px 10px 6px 22px; font-size: 0.85rem; font-style: italic; color: var(--slate); }
     .lib-act.danger:hover { color: var(--crimson); background: rgba(156,59,46,0.12); }
 
+    /* Chapter list under active story */
+    .lib-chapters { display: flex; flex-direction: column; gap: 1px; padding: 2px 2px 6px 28px; }
+    .lib-chapter {
+      padding: 4px 8px; border-radius: 6px;
+      font-family: var(--font-body); font-size: 0.83rem; color: var(--mist);
+      cursor: pointer; transition: all 0.12s;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .lib-chapter::before { content: '§ '; opacity: 0.5; font-size: 0.72rem; }
+    .lib-chapter:hover { background: rgba(74,56,28,0.07); color: var(--amber-lt); }
+    .lib-chapter.ch-active { color: var(--amber); background: var(--amber-pale); }
+
+    /* Chapter filter indicator (shown in lexicon + graph panels when chapter is active) */
+    .chapter-filter-bar {
+      display: flex; align-items: center; gap: 8px;
+      padding: 5px 12px; background: var(--amber-pale);
+      border-bottom: 1px solid var(--aged); flex-shrink: 0;
+      font-family: var(--font-label); font-size: 0.83rem; color: var(--amber-lt);
+      white-space: nowrap; overflow: hidden;
+    }
+    .chapter-filter-bar span { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+    .chapter-filter-clear {
+      background: none; border: 1px solid var(--amber); color: var(--amber); cursor: pointer;
+      font-size: 0.73rem; padding: 1px 7px; border-radius: 4px; flex-shrink: 0;
+    }
+    .chapter-filter-clear:hover { background: var(--amber); color: var(--vellum-hi); }
+
+    /* Flow chapter entries */
+    .flow-ch-nav {
+      background: none; border: none; color: var(--amber); cursor: pointer;
+      font-size: 0.78rem; padding: 2px 7px; border-radius: 4px;
+      border: 1px solid var(--aged); opacity: 0; transition: opacity 0.15s;
+    }
+    .flow-segment:hover .flow-ch-nav { opacity: 1; }
+    .flow-ch-nav:hover { background: var(--amber-pale); }
+
     /* Trash */
     .lib-trash { margin-top: 10px; border-top: 1px solid var(--aged); padding-top: 6px; }
     .lib-trash-head {
@@ -872,8 +908,9 @@
         <button class="panel-btn" onclick="addEntryManual()" title="Add entry">+</button>
       </div>
     </div>
-    <div class="panel-body">
-      <div style="padding:10px 10px 0;display:flex;flex-direction:column;gap:8px;height:100%;">
+    <div class="panel-body" style="display:flex;flex-direction:column;overflow:hidden;">
+      <div id="lex-chapter-bar" class="chapter-filter-bar" style="display:none"></div>
+      <div style="padding:10px 10px 0;display:flex;flex-direction:column;gap:8px;flex:1;overflow:hidden;">
         <input class="lex-search" id="lex-search" placeholder="Search lexicon…" oninput="filterLexicon(this.value)" />
         <div class="lex-filters">
           <button class="lex-filter active" data-type="all" onclick="setTypeFilter('all',this)">All</button>
@@ -971,6 +1008,8 @@ const STATE = {
   activeStoryId: null,
   lexicon: [],               // active story's working copy
   segments: [],              // active story's working copy
+  chapters: [],              // auto-detected from story text: [{title, startOffset}]
+  activeChapter: null,       // null = all chapters; integer = index into STATE.chapters
   authors: [],               // connected writers (presence)
   typeFilter: 'all',
   searchQuery: '',
@@ -983,9 +1022,27 @@ const STATE = {
   scanning: false,
 };
 
-// ── Server transport (same-origin; falls back to localhost only under file://) ──
-const API_BASE = location.protocol === 'file:' ? 'http://localhost:3737' : '';
+// ── Server transport ──────────────────────────────────────────────────────────
+// Three contexts:
+//   1. Served via gruve (/apps/scriptorium/ or /peer/<node>/apps/scriptorium/)
+//      → route through the gruve upstream proxy at /__gruve/server
+//   2. Served directly from the Scriptorium node (plain http/https)
+//      → use same-origin relative paths
+//   3. Opened as a local file (file://) during development
+//      → hard-code localhost:3737
+const _GRUVE_RE = /^(.*\/apps\/[a-z0-9][a-z0-9-]*)\//;
+const _gruvePfx = _GRUVE_RE.exec(location.pathname)?.[1] ?? null;
+
+const API_BASE = _gruvePfx
+  ? `${_gruvePfx}/__gruve/server`          // gruve: agent proxies to http://127.0.0.1:PORT
+  : (location.protocol === 'file:' ? 'http://localhost:3737' : '');  // standalone / direct
+
 function wsUrl() {
+  if (_gruvePfx) {
+    // WS through the same upstream proxy that handles HTTP — gruve forwards the upgrade
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    return `${proto}://${location.host}${_gruvePfx}/__gruve/server`;
+  }
   if (location.protocol === 'file:') return 'ws://localhost:3737';
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   return `${proto}://${location.host}`;
@@ -1058,11 +1115,21 @@ function renderSidebar() {
         </div>
       </div>
       <div class="lib-stories">
-        ${(w.stories||[]).length ? w.stories.map(s => `
-          <div class="lib-story ${s.id===STATE.activeStoryId?'active':''}" onclick="openStory('${s.id}')" title="${esc(s.title)}">
-            <span style="flex:1;overflow:hidden;text-overflow:ellipsis">${esc(s.title) || 'Untitled'}</span>
-            <button class="lib-story-del" title="Move story to Trash" onclick="deleteStory('${s.id}', event)">✕</button>
-          </div>`).join('') : `<div class="lib-empty">No stories yet</div>`}
+        ${(w.stories||[]).length ? w.stories.map(s => {
+          const isActive = s.id === STATE.activeStoryId;
+          const chapHtml = isActive && STATE.chapters.length ? `
+            <div class="lib-chapters">
+              ${STATE.chapters.map((ch, i) => `
+                <div class="lib-chapter ${STATE.activeChapter===i?'ch-active':''}"
+                     onclick="scrollToChapter(${i})"
+                     title="${esc(ch.title)}">${esc(ch.title)}</div>`).join('')}
+            </div>` : '';
+          return `
+            <div class="lib-story ${isActive?'active':''}" onclick="openStory('${s.id}')" title="${esc(s.title)}">
+              <span style="flex:1;overflow:hidden;text-overflow:ellipsis">${esc(s.title) || 'Untitled'}</span>
+              <button class="lib-story-del" title="Move story to Trash" onclick="deleteStory('${s.id}', event)">✕</button>
+            </div>${chapHtml}`;
+        }).join('') : `<div class="lib-empty">No stories yet</div>`}
       </div>
     </div>`).join('') : `<div class="lib-empty">No workspaces yet — add one above.</div>`;
 
@@ -1116,6 +1183,8 @@ async function openStory(id) {
   STATE.activeWorkspaceId = s.workspaceId;
   STATE.lexicon  = s.lexicon  || [];
   STATE.segments = s.segments || [];
+  STATE.chapters = detectChapters(s.text || '');
+  STATE.activeChapter = null;
   localStorage.setItem('scriptorium.activeStory', s.id);
 
   document.getElementById('story-title').value  = s.title || '';
@@ -1249,6 +1318,71 @@ function onTitleInput(val) {
 }
 
 // ================================================================
+// CHAPTER DETECTION & NAVIGATION
+// ================================================================
+function detectChapters(text) {
+  // Match lines that look like chapter/part/book/prologue headings.
+  // Short (< 120 chars) to avoid matching narrative sentences.
+  const HEADING = /^(Chapter|Part|Book|Prologue|Epilogue|Interlude|Preface|Afterword)\b/i;
+  const chapters = [];
+  const lines = text.split('\n');
+  let offset = 0;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed && trimmed.length < 120 && HEADING.test(trimmed)) {
+      chapters.push({ title: trimmed, startOffset: offset });
+    }
+    offset += line.length + 1; // +1 for the \n
+  }
+  return chapters;
+}
+
+function scrollToChapter(idx) {
+  const ch = STATE.chapters[idx];
+  if (!ch) return;
+  const editor = document.getElementById('story-editor');
+  editor.focus();
+  editor.setSelectionRange(ch.startOffset, ch.startOffset);
+  const linesAbove = editor.value.substring(0, ch.startOffset).split('\n').length - 1;
+  const lineH = Math.max(parseInt(getComputedStyle(editor).lineHeight) || 22, 16);
+  editor.scrollTop = Math.max(0, (linesAbove - 1) * lineH);
+}
+
+function getChapterText(idx) {
+  if (idx === null || !STATE.chapters[idx]) return null;
+  const ch = STATE.chapters[idx];
+  const end = STATE.chapters[idx + 1]?.startOffset ?? Infinity;
+  return document.getElementById('story-editor').value.substring(ch.startOffset, end).toLowerCase();
+}
+
+function setActiveChapter(idx) {
+  STATE.activeChapter = (STATE.activeChapter === idx) ? null : idx;
+  renderLexicon();
+  renderGraph();
+  renderSidebar();
+  renderFlow();
+}
+
+let chapterDebounce = null;
+function scheduleChapterDetect() {
+  clearTimeout(chapterDebounce);
+  chapterDebounce = setTimeout(() => {
+    const text = document.getElementById('story-editor').value;
+    const detected = detectChapters(text);
+    const changed = JSON.stringify(detected.map(c => c.title)) !==
+                    JSON.stringify(STATE.chapters.map(c => c.title));
+    if (changed) {
+      STATE.chapters = detected;
+      if (STATE.activeChapter !== null && STATE.activeChapter >= STATE.chapters.length) {
+        STATE.activeChapter = null;
+      }
+      renderSidebar();
+      renderFlow();
+    }
+  }, 500);
+}
+
+// ================================================================
 // LAYOUT
 // ================================================================
 function setLayout(name) {
@@ -1267,10 +1401,23 @@ const TYPE_LABELS = { character:'Character', place:'Place', artifact:'Artifact',
 
 function renderLexicon() {
   const grid = document.getElementById('lex-grid');
+
+  // Chapter filter bar
+  const bar = document.getElementById('lex-chapter-bar');
+  if (STATE.activeChapter !== null && STATE.chapters[STATE.activeChapter]) {
+    bar.style.display = 'flex';
+    bar.innerHTML = `<span>Chapter filter: ${esc(STATE.chapters[STATE.activeChapter].title)}</span>
+      <button class="chapter-filter-clear" onclick="setActiveChapter(${STATE.activeChapter})">Clear ✕</button>`;
+  } else {
+    bar.style.display = 'none';
+  }
+
+  const chapterText = STATE.activeChapter !== null ? getChapterText(STATE.activeChapter) : null;
   const filtered = STATE.lexicon.filter(e => {
     const typeOk = STATE.typeFilter === 'all' || e.type === STATE.typeFilter;
     const searchOk = !STATE.searchQuery || e.name.toLowerCase().includes(STATE.searchQuery) || (e.description || '').toLowerCase().includes(STATE.searchQuery);
-    return typeOk && searchOk;
+    const chOk = !chapterText || chapterText.includes(e.name.toLowerCase());
+    return typeOk && searchOk && chOk;
   });
 
   document.getElementById('lex-count').textContent = `${STATE.lexicon.length} entries`;
@@ -1394,8 +1541,12 @@ function renderGraph() {
 
   const typeColor = TYPE_COLOR;
 
-  // Only show entities whose layer is enabled, and links whose endpoints are both visible.
-  const visible = STATE.lexicon.filter(e => STATE.graphLayers.has(e.type));
+  // Only show entities whose layer is enabled (and chapter filter, if active).
+  const chapterText = STATE.activeChapter !== null ? getChapterText(STATE.activeChapter) : null;
+  const visible = STATE.lexicon.filter(e =>
+    STATE.graphLayers.has(e.type) &&
+    (!chapterText || chapterText.includes(e.name.toLowerCase()))
+  );
   const visibleIds = new Set(visible.map(e => e.id));
   const nodes = visible.map(e => ({ id: e.id, name: e.name, type: e.type }));
   const links = [];
@@ -1467,39 +1618,78 @@ function toggleLayer(t) {
 // ================================================================
 function renderFlow() {
   const container = document.getElementById('flow-container');
-  if (STATE.segments.length === 0) {
-    container.innerHTML = `<div class="empty-state"><div class="empty-icon">⟿</div><div class="empty-title">No segments yet</div><div class="empty-text">Your story arc will appear here as you write chapters and scenes.</div></div>`;
+
+  // Build items: detected chapters take priority as the spine;
+  // manual segments are shown beneath with their author info.
+  const hasChapters  = STATE.chapters.length > 0;
+  const hasSegments  = STATE.segments.length > 0;
+
+  if (!hasChapters && !hasSegments) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">⟿</div>
+        <div class="empty-title">No chapters yet</div>
+        <div class="empty-text">Start lines with "Chapter", "Part", or "Prologue" and they'll appear here as your story arc. Use the + button to add manual notes.</div>
+      </div>
+      <div class="flow-add" onclick="addFlowSegment()">+ Add Scene Note</div>`;
     return;
   }
 
-  container.innerHTML = STATE.segments.map((seg, i) => {
-    const tagsHtml = seg.tags.map(tid => {
-      const e = STATE.lexicon.find(x => x.id === tid);
-      if (!e) return '';
-      return `<span class="flow-tag type-${e.type}" style="border-color:currentColor">${e.name}</span>`;
-    }).join('');
+  let html = '';
 
-    return `
+  if (hasChapters) {
+    html += STATE.chapters.map((ch, i) => {
+      const isActive = STATE.activeChapter === i;
+      // Find matching manual segment for this chapter (by title substring)
+      const seg = STATE.segments.find(s => s.title && ch.title.includes(s.title.split(' ')[0]));
+      const tagsHtml = seg ? seg.tags.map(tid => {
+        const e = STATE.lexicon.find(x => x.id === tid);
+        return e ? `<span class="flow-tag type-${e.type}" style="border-color:currentColor">${e.name}</span>` : '';
+      }).join('') : '';
+      return `
+      <div class="flow-segment">
+        <div class="flow-spine">
+          <div class="flow-node ${isActive ? 'active' : ''}"></div>
+          ${i < STATE.chapters.length - 1 ? '<div class="flow-line"></div>' : ''}
+        </div>
+        <div class="flow-content">
+          <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:4px">
+            <div style="font-family:var(--font-display);font-size:0.9rem;color:var(--vellum);flex:1">${esc(ch.title)}</div>
+            <button class="flow-ch-nav" onclick="scrollToChapter(${i})" title="Go to this chapter">↗</button>
+            <button class="flow-ch-nav" onclick="setActiveChapter(${i})" title="${isActive ? 'Clear filter' : 'Filter lexicon & graph to this chapter'}" style="opacity:1;background:${isActive ? 'var(--amber-pale)' : ''};color:${isActive ? 'var(--amber)' : ''}">${isActive ? '◉' : '◎'}</button>
+          </div>
+          ${seg?.excerpt ? `<div class="flow-text">${esc(seg.excerpt)}</div>` : ''}
+          ${tagsHtml ? `<div class="flow-tags">${tagsHtml}</div>` : ''}
+        </div>
+      </div>`;
+    }).join('');
+  } else if (hasSegments) {
+    // No detected chapters — fall back to manual segments view
+    html += STATE.segments.map((seg, i) => {
+      const tagsHtml = seg.tags.map(tid => {
+        const e = STATE.lexicon.find(x => x.id === tid);
+        return e ? `<span class="flow-tag type-${e.type}" style="border-color:currentColor">${e.name}</span>` : '';
+      }).join('');
+      return `
       <div class="flow-segment">
         <div class="flow-spine">
           <div class="flow-node ${seg.active ? 'active' : ''}"></div>
           ${i < STATE.segments.length - 1 ? '<div class="flow-line"></div>' : ''}
         </div>
         <div class="flow-content">
-          ${seg.author ? `
-            <div class="flow-author">
-              <div class="flow-author-color" style="background:${seg.color}"></div>
-              ${seg.author} <span class="flow-timestamp">${seg.timestamp}</span>
-            </div>` : ''}
-          <div style="font-family:var(--font-display);font-size:0.9rem;color:var(--vellum);margin-bottom:4px">${seg.title}</div>
-          ${seg.excerpt ? `<div class="flow-text">${seg.excerpt}</div>` : ''}
+          ${seg.author ? `<div class="flow-author">
+            <div class="flow-author-color" style="background:${seg.color}"></div>
+            ${esc(seg.author)} <span class="flow-timestamp">${esc(seg.timestamp)}</span>
+          </div>` : ''}
+          <div style="font-family:var(--font-display);font-size:0.9rem;color:var(--vellum);margin-bottom:4px">${esc(seg.title)}</div>
+          ${seg.excerpt ? `<div class="flow-text">${esc(seg.excerpt)}</div>` : ''}
           ${tagsHtml ? `<div class="flow-tags">${tagsHtml}</div>` : ''}
         </div>
-      </div>
-    `;
-  }).join('');
+      </div>`;
+    }).join('');
+  }
 
-  container.innerHTML += `<div class="flow-add" onclick="addFlowSegment()">+ Add Chapter / Scene</div>`;
+  container.innerHTML = html + `<div class="flow-add" onclick="addFlowSegment()">+ Add Scene Note</div>`;
 }
 
 function addFlowSegment() {
@@ -1521,6 +1711,7 @@ function onEditorInput() {
   clearTimeout(scanDebounce);
   scanDebounce = setTimeout(() => broadcastText(), 1500);
   scheduleSave();
+  scheduleChapterDetect();
 }
 
 async function triggerScan() {
@@ -1569,42 +1760,153 @@ async function scanViaServer(text) {
 }
 
 async function scanFallback(text) {
-  // Lightweight client-side NER using heuristics
+  // Client-side heuristic NER — runs only when Ollama is unavailable.
+  // Core insight: never extract a word that only appears at sentence starts,
+  // since capitalization there is grammatical, not a proper noun marker.
   updateScanProgress(40);
   await sleep(500);
 
-  const lines = text.split(/\n+/);
-  const words = text.match(/\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\b/g) || [];
-  const candidates = {};
+  // Words that are always grammatical even when capitalized
+  const STOP = new Set([
+    'The','A','An','And','But','Or','Nor','For','Yet','So',
+    'You','She','He','It','We','They','I','Me','Him','Us','Them',
+    'His','Her','Our','Their','My','Your','Its','Whose',
+    'That','This','These','Those','Which','Who','Whom','What','Whatever','Whoever',
+    'From','Into','With','Upon','When','Then','Where','Here','There','Now',
+    'Chapter','Part','Book','Section','Scene','Act','Interlude',
+    'While','After','Before','During','Although','Since','Because','Though','Unless','Until',
+    'Above','Below','Between','Among','Across','Along','Through','Around',
+    'Against','Behind','Beside','Beyond','Without','Within','Under','Over','Past','Near',
+    'Just','Still','Yet','Both','Each','Every','Some','Many','Much','More','Most',
+    'Also','Even','Only','Very','Too','So','As','At','By','In','On','Of','To','Up',
+    'Do','Did','Has','Had','Was','Were','Is','Are','Will','Can','Could',
+    'Should','Would','May','Might','Must','Shall',
+    // Gerunds / participles common at sentence starts
+    'Having','Being','Taking','Making','Going','Coming','Saying','Telling',
+    'Looking','Feeling','Knowing','Walking','Running','Speaking','Nodding',
+    'Pulling','Pushing','Turning','Swinging','Reaching','Standing','Sitting',
+    'Holding','Rising','Falling','Moving','Opening','Closing','Hearing','Seeing',
+    'Thinking','Finding','Leaving','Crossing','Entering','Following','Passing',
+    'Carrying','Watching','Waiting','Wondering','Wanting','Needing','Trying',
+    // Other common sentence-openers
+    'Suddenly','Finally','Perhaps','Indeed','However','Though','Already',
+    'Another','Nothing','Something','Everything','Anything',
+    'Someone','Anyone','Everyone','Somehow','Somewhere',
+    'Therefore','Moreover','Meanwhile','Otherwise','Afterward',
+    'Despite','Despite','Bundle','Bundled','Damn','Wrapped','Dressed',
+    'Armed','Mounted','Seated','Hidden','Caught','Lost',
+  ]);
 
-  words.forEach(w => {
-    if (w.length < 3) return;
-    const stopWords = new Set(['The','And','But','For','You','She','He','It','We','They','His','Her','Our','Their','That','This','These','Those','From','Into','With','Upon','When','Then','Chapter','Part']);
-    if (stopWords.has(w)) return;
-    candidates[w] = (candidates[w] || 0) + 1;
-  });
+  // Title words that strongly imply a character name follows
+  const TITLES = new Set([
+    'Father','Mother','Brother','Sister','Lord','Lady','Sir','Dame',
+    'King','Queen','Duke','Duchess','Baron','Count','Countess','Earl',
+    'Prince','Princess','Emperor','Empress','Regent','Sovereign',
+    'Captain','Colonel','General','Admiral','Commander','Sergeant','Lieutenant',
+    'Doctor','Professor','Master','Mistress','Mister','Madam',
+    'Friar','Prior','Abbot','Abbess','Bishop','Cardinal','Pope','Deacon','Vicar',
+    'Elder','Keeper','Warden','Chancellor','Steward','Herald','Knight','Squire',
+  ]);
 
-  // Known pattern matching
-  const charPatterns = /\b([A-Z][a-z]+ [A-Z][a-z]+|[A-Z][a-z]{3,})\b(?=\s+(?:said|called|pulled|rode|looked|felt|knew|walked|ran|spoke))/g;
-  const placePatterns = /\b(?:the\s+)?([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)\b(?=\s+(?:fog|valley|forest|gate|city|town|mountain|river|sea|road|pass|bridge|tower|castle|keep|hall|inn))/gi;
+  // --- Step 1: Detect sentence-boundary positions ---
+  const sentenceStarts = new Set([0]);
+  // After .\s, !\s, ?\s (with optional closing quote/paren), or \n
+  const bndRe = /[.!?]["'»)]*\s+|\n/g;
+  let bm;
+  while ((bm = bndRe.exec(text)) !== null) {
+    let p = bm.index + bm[0].length;
+    while (p < text.length && text[p] === ' ') p++;
+    sentenceStarts.add(p);
+  }
 
-  const entities = [];
+  // --- Step 2: Tokenise capitalized words, stripping possessives ---
+  // Match "Bernard" from "Bernard's" so possessives don't create separate entries
+  const tokenRe = /\b([A-Z][a-z]+)(?:'s\b)?/g;
+  const tokens = [];
+  let tm;
+  while ((tm = tokenRe.exec(text)) !== null) {
+    tokens.push({ word: tm[1], pos: tm.index });
+  }
+
+  // --- Step 3: Group consecutive capitalized tokens into phrases ---
+  // Two tokens form a phrase only when separated by exactly one space on the same line
+  const phrases = [];
+  let i = 0;
+  while (i < tokens.length) {
+    let j = i;
+    while (j + 1 < tokens.length) {
+      const cur = tokens[j], nxt = tokens[j + 1];
+      const between = text.substring(cur.pos + cur.word.length, nxt.pos);
+      if (between === ' ') j++;
+      else break;
+    }
+    const name = tokens.slice(i, j + 1).map(t => t.word).join(' ');
+    phrases.push({ name, pos: tokens[i].pos, firstWord: tokens[i].word });
+    i = j + 1;
+  }
+
+  // --- Step 4: Count occurrences, tracking mid-sentence appearances ---
+  const candMap = {};
+  for (const { name, pos, firstWord } of phrases) {
+    if (!candMap[name]) candMap[name] = { count: 0, midCount: 0, firstWord };
+    candMap[name].count++;
+    if (!sentenceStarts.has(pos)) candMap[name].midCount++;
+  }
+
+  // --- Step 5: Filter candidates ---
+  const valid = {};
+  for (const [name, stats] of Object.entries(candMap)) {
+    if (name.length < 3) continue;
+    if (STOP.has(stats.firstWord)) continue;
+    if (STOP.has(name)) continue;
+    const words = name.split(' ');
+    const isMulti = words.length > 1;
+    const isTitled = TITLES.has(words[0]);
+    // Multi-word or titled: accept regardless of sentence position
+    // Single word: must appear mid-sentence at least once
+    if (isMulti || isTitled || stats.midCount >= 1) {
+      valid[name] = stats;
+    }
+  }
+
+  // --- Step 6: Deduplicate — drop names that are a word-suffix of a longer accepted name ---
+  const sortedByLen = Object.keys(valid).sort((a, b) => b.length - a.length);
+  const kept = {};
+  for (const name of sortedByLen) {
+    const covered = Object.keys(kept).some(longer =>
+      longer !== name && (
+        longer.endsWith(' ' + name) ||
+        longer.startsWith(name + ' ') ||
+        longer.includes(' ' + name + ' ')
+      )
+    );
+    if (!covered) kept[name] = valid[name];
+  }
+
+  // --- Step 7: Classify and build entity list ---
   const seen = new Set(STATE.lexicon.map(e => e.name.toLowerCase()));
+  const entities = [];
 
-  Object.entries(candidates).forEach(([name, count]) => {
-    if (count < 1 || seen.has(name.toLowerCase())) return;
+  for (const [name, stats] of Object.entries(kept)) {
+    if (seen.has(name.toLowerCase())) continue;
     seen.add(name.toLowerCase());
-
     const lc = name.toLowerCase();
-    let type = 'concept';
-    if (/gate|vale|mere|wood|hall|city|town|forest|mountain|valley|pass|road|realm|land|fen|keep|tower/i.test(lc)) type = 'place';
-    else if (/codex|tome|blade|sword|ring|staff|crown|scroll|gem|stone|relic/i.test(lc)) type = 'artifact';
-    else if (/conclave|order|guild|pact|war|battle|siege|accord|rising|fall/i.test(lc)) type = 'event';
-    else if (/rite|magic|power|doctrine|law|prophecy/i.test(lc)) type = 'concept';
-    else if (count >= 2) type = 'character';
+    let type;
+    if (/\b(gate|vale|mere|wood|hall|city|town|forest|mountain|valley|pass|road|realm|land|fen|keep|tower|bridge|castle|inn|street|square|port|harbor|river|lake|sea|ocean|bay|coast|shore|isle|island|cove|grove|marsh|moor|highland|village|hamlet|citadel|fortress|sanctuary|temple|chapel|abbey|dungeon|tavern|manor|estate)\b/.test(lc))
+      type = 'place';
+    else if (/\b(codex|tome|blade|sword|ring|staff|crown|scroll|gem|stone|relic|amulet|talisman|grimoire|spellbook|orb|crystal|dagger|shield|bow|lance|spear|armor|helm|gauntlet|chalice|grail|scepter|wand|phylactery|sigil)\b/.test(lc))
+      type = 'artifact';
+    else if (/\b(conclave|order|guild|pact|war|battle|siege|accord|rising|fall|treaty|quest|campaign|rebellion|uprising|invasion|coronation|founding|collapse|massacre|feast|council|assembly|exodus|rite|ritual|ceremony|festival)\b/.test(lc))
+      type = 'event';
+    else if (/\b(magic|power|doctrine|law|prophecy|legend|myth|religion|faith|creed|curse|blessing|oath|vow|lore|craft|force|element|essence|weaving|binding|unmaking)\b/.test(lc))
+      type = 'concept';
+    else if (stats.count >= 2 || name.split(' ').length >= 2 || TITLES.has(name.split(' ')[0]))
+      type = 'character';
+    else
+      type = 'concept'; // single-occurrence unknown single word
 
-    entities.push({ name, type, description: `Mentioned ${count} time(s) in the text.`, traits: [], mentions: count });
-  });
+    entities.push({ name, type, description: `Mentioned ${stats.count} time(s) in the text.`, traits: [], mentions: stats.count });
+  }
 
   updateScanProgress(80);
   mergeEntities(entities);

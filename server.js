@@ -33,10 +33,19 @@ const STORE_FILE = path.join(DATA_DIR, 'store.json');
 
 const PORT        = parseInt(process.env.PORT || '3737');
 const OLLAMA_URL  = process.env.OLLAMA_URL    || 'http://localhost:11434';
-const OLLAMA_MODEL= process.env.OLLAMA_MODEL  || 'llama3.2';
+const OLLAMA_MODEL= process.env.OLLAMA_MODEL  || 'ornstein-hermes-q4';
 
 const genId = (prefix) => `${prefix}_${uuid().slice(0, 8)}`;
 const now   = () => new Date().toISOString();
+
+// ── Gruve mesh integration (optional — no-ops silently if not installed) ─────
+// When the gruve agent is running, Scriptorium appears in the lobby and is
+// reachable over the tailnet. Works perfectly without gruve installed.
+let gruveAnnounce = () => ({ stop: () => {} });
+try {
+  const sdk = await import('gruve-sdk');
+  gruveAnnounce = sdk.announce;
+} catch { /* gruve-sdk not installed — standalone mode */ }
 
 // ── Persistent store ─────────────────────────────────────────────────────────
 // store = { workspaces: { [id]: {id,name,createdAt,updatedAt,storyOrder:[]} },
@@ -261,18 +270,24 @@ app.post('/api/scan', async (req, res) => {
   const { text } = req.body;
   if (!text) return res.status(400).json({ error: 'text required' });
 
-  const prompt = `You are a literary analysis assistant. Analyze the following story text and extract named entities.
+  const prompt = `You are a literary analysis assistant. Extract ONLY genuine named entities from the story text — proper nouns that refer to specific people, places, objects, or named events in the story world.
 
-Return ONLY a JSON array. Each object has:
-- "name": string
-- "type": "character" | "place" | "artifact" | "event" | "concept"
-- "description": 1-2 sentences from context
-- "traits": string[] (2-4 adjectives)
-- "mentions": number
+Entity types:
+- "character": named people or beings with a story role (e.g. "Father Bernard", "Elenara Dawnmantle")
+- "place": named locations (e.g. "Thornmere", "Amber Gate", "Caldervast")
+- "artifact": named objects of significance (e.g. "Codex of Sigils", "Ember Blade")
+- "event": named historical or current events (e.g. "Pale Conclave", "Battle of Iron Bridge")
+- "concept": named factions, doctrines, or forces (e.g. "the Weaving", "Order of the Silver Veil")
 
-No markdown, no preamble, just the JSON array.
+Do NOT extract:
+- Words capitalized only because they start a sentence (e.g. "Despite", "Reaching", "Standing", "Damn", "Bundle")
+- Common verbs, adjectives, adverbs, or conjunctions regardless of capitalization
+- Pronouns, articles, or prepositions
 
-Story:
+Return ONLY a valid JSON array — no markdown fences, no explanation, no trailing text:
+[{"name":"...","type":"...","description":"1-2 sentence description from context","traits":["adj1","adj2"],"mentions":N}]
+
+Story text:
 ${text.slice(0, 4000)}`;
 
   try {
@@ -400,8 +415,20 @@ httpServer.listen(PORT, () => {
   ║  Library: ${String(wsCount + ' workspace(s), ' + storyCount + ' story(ies)').padEnd(33)}║
   ╚══════════════════════════════════════════════╝
 
-  Open http://localhost:${PORT} — or expose with:
-    npx ngrok http ${PORT}
-    tailscale serve ${PORT}
+  Open http://localhost:${PORT}
 `);
+
+  // Announce to the local gruve agent (no-ops if agent isn't running)
+  gruveAnnounce({
+    id:       'scriptorium',
+    name:     'Scriptorium',
+    port:     PORT,
+    hue:      30,                // warm amber hue
+    blurb:    'Collaborative world-builder — stories, characters & lore',
+    icon:     'whiteboard',
+    ttl:      30,
+    // "server" upstream routes /__gruve/server/* → http://127.0.0.1:PORT/*
+    // The client uses this to reach both the REST API and the WebSocket.
+    upstreams: { server: PORT },
+  });
 });
